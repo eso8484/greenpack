@@ -3,7 +3,7 @@
  * Falls back to mock data when Supabase is not configured.
  */
 
-import type { Shop, Service, Product, Review } from "@/types";
+import type { Shop, Service, Product, Review, FoodstuffBasket, FoodstuffOrder, FoodstuffOrderStatus } from "@/types";
 
 const SUPABASE_CONFIGURED =
   !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
@@ -301,3 +301,291 @@ export async function dbGetReviewsByShopId(shopId: string): Promise<Review[]> {
 export async function dbGetFeaturedShops(): Promise<Shop[]> {
   return dbGetShops({ featured: true, limit: 8 });
 }
+
+// ─── Foodstuff & Market Shopper (GreenPack Fresh) ───────────────────────────
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function mapFoodstuffOrder(row: any): FoodstuffOrder {
+  return {
+    id: row.id,
+    orderReference: row.order_reference,
+    customerId: row.customer_id ?? "",
+    customerName: row.customer_name ?? "",
+    customerPhone: row.customer_phone ?? "",
+    customerEmail: row.customer_email ?? undefined,
+    orderType: row.order_type,
+    basketId: row.basket_id ?? undefined,
+    basketName: row.basket_name ?? undefined,
+    shoppingList: Array.isArray(row.shopping_list) ? row.shopping_list : [],
+    marketId: row.market_id,
+    marketName: row.market_name,
+    deliveryDistrictId: row.delivery_district_id,
+    deliveryDistrictName: row.delivery_district_name,
+    deliveryAddress: row.delivery_address,
+    deliveryWindow: row.delivery_window,
+    distanceKm: Number(row.distance_km) || 5.0,
+    heavyItemsCount: Number(row.heavy_items_count) || 0,
+    specialInstructions: row.special_instructions ?? undefined,
+    pricing: row.pricing ?? {
+      goodsCost: 0,
+      shoppingFee: 0,
+      deliveryFee: 0,
+      serviceFee: 0,
+      extrasTotal: 0,
+      totalFees: 0,
+      customerTotal: 0,
+    },
+    shopperId: row.shopper_id ?? undefined,
+    shopperName: row.shopper_name ?? undefined,
+    shopperPhone: row.shopper_phone ?? undefined,
+    riderPayout: row.rider_payout ?? {
+      deliveryPay: 0,
+      shoppingCut: 0,
+      heavyShare: 0,
+      totalRiderPay: 0,
+    },
+    receiptPhotoUrl: row.receipt_photo_url ?? undefined,
+    goodsPhotos: Array.isArray(row.goods_photos) ? row.goods_photos : [],
+    status: row.status,
+    createdAt: row.created_at ?? new Date().toISOString(),
+    updatedAt: row.updated_at ?? new Date().toISOString(),
+    shoppingStartedAt: row.shopping_started_at ?? undefined,
+    shoppingCompletedAt: row.shopping_completed_at ?? undefined,
+    deliveredAt: row.delivered_at ?? undefined,
+  };
+}
+
+export async function dbGetFoodstuffBaskets(): Promise<FoodstuffBasket[]> {
+  const { FOODSTUFF_BASKETS } = await import("./data/foodstuff-baskets");
+  if (!SUPABASE_CONFIGURED) {
+    return FOODSTUFF_BASKETS;
+  }
+
+  try {
+    const { createClient } = await import("./supabase/server");
+    const supabase = await createClient();
+    const { data, error } = await supabase
+      .from("foodstuff_baskets")
+      .select("*")
+      .eq("is_active", true)
+      .order("is_popular", { ascending: false });
+
+    if (error || !data || data.length === 0) {
+      return FOODSTUFF_BASKETS;
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    return data.map((row: any) => ({
+      id: row.id,
+      slug: row.slug,
+      name: row.name,
+      badge: row.badge,
+      subtitle: row.subtitle,
+      description: row.description,
+      category: row.category,
+      servings: row.servings,
+      estimatedGoodsCost: Number(row.estimated_goods_cost),
+      defaultMarketId: row.default_market_id,
+      items: Array.isArray(row.items) ? row.items : [],
+      imageUrl: row.image_url,
+      isPopular: row.is_popular ?? false,
+    }));
+  } catch {
+    return FOODSTUFF_BASKETS;
+  }
+}
+
+export async function dbGetFoodstuffBasketBySlug(slug: string): Promise<FoodstuffBasket | null> {
+  const baskets = await dbGetFoodstuffBaskets();
+  return baskets.find((b) => b.slug === slug || b.id === slug) || null;
+}
+
+export async function dbGetFoodstuffOrders(filter?: {
+  customerId?: string;
+  shopperId?: string;
+  status?: FoodstuffOrderStatus;
+  limit?: number;
+}): Promise<FoodstuffOrder[]> {
+  if (!SUPABASE_CONFIGURED) {
+    const { MOCK_FOODSTUFF_ORDERS } = await import("./data/mock-foodstuff-orders");
+    let orders = [...MOCK_FOODSTUFF_ORDERS];
+    if (filter?.customerId) {
+      orders = orders.filter((o) => o.customerId === filter.customerId);
+    }
+    if (filter?.shopperId) {
+      orders = orders.filter((o) => o.shopperId === filter.shopperId);
+    }
+    if (filter?.status) {
+      orders = orders.filter((o) => o.status === filter.status);
+    }
+    return orders.slice(0, filter?.limit ?? 50);
+  }
+
+  const { createClient } = await import("./supabase/server");
+  const supabase = await createClient();
+
+  let query = supabase.from("foodstuff_orders").select("*").order("created_at", { ascending: false });
+
+  if (filter?.customerId) {
+    query = query.eq("customer_id", filter.customerId);
+  }
+  if (filter?.shopperId) {
+    query = query.eq("shopper_id", filter.shopperId);
+  }
+  if (filter?.status) {
+    query = query.eq("status", filter.status);
+  }
+  if (filter?.limit) {
+    query = query.limit(filter.limit);
+  }
+
+  const { data, error } = await query;
+  if (error || !data) {
+    const { MOCK_FOODSTUFF_ORDERS } = await import("./data/mock-foodstuff-orders");
+    return MOCK_FOODSTUFF_ORDERS;
+  }
+
+  return data.map(mapFoodstuffOrder);
+}
+
+export async function dbGetFoodstuffOrderById(idOrRef: string): Promise<FoodstuffOrder | null> {
+  if (!SUPABASE_CONFIGURED) {
+    const { MOCK_FOODSTUFF_ORDERS } = await import("./data/mock-foodstuff-orders");
+    return MOCK_FOODSTUFF_ORDERS.find((o) => o.id === idOrRef || o.orderReference === idOrRef) || null;
+  }
+
+  const { createClient } = await import("./supabase/server");
+  const supabase = await createClient();
+
+  // Try by id (uuid) or order_reference
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrRef);
+  const column = isUuid ? "id" : "order_reference";
+
+  const { data, error } = await supabase.from("foodstuff_orders").select("*").eq(column, idOrRef).maybeSingle();
+
+  if (error || !data) {
+    const { MOCK_FOODSTUFF_ORDERS } = await import("./data/mock-foodstuff-orders");
+    return MOCK_FOODSTUFF_ORDERS.find((o) => o.id === idOrRef || o.orderReference === idOrRef) || null;
+  }
+
+  return mapFoodstuffOrder(data);
+}
+
+export async function dbCreateFoodstuffOrder(
+  order: Omit<FoodstuffOrder, "id" | "createdAt" | "updatedAt">
+): Promise<FoodstuffOrder> {
+  const now = new Date().toISOString();
+
+  if (!SUPABASE_CONFIGURED) {
+    const { MOCK_FOODSTUFF_ORDERS } = await import("./data/mock-foodstuff-orders");
+    const newOrder: FoodstuffOrder = {
+      ...order,
+      id: `f-order-${Date.now()}`,
+      createdAt: now,
+      updatedAt: now,
+    };
+    MOCK_FOODSTUFF_ORDERS.unshift(newOrder);
+    return newOrder;
+  }
+
+  const { createAdminClient } = await import("./supabase/admin");
+  const adminClient = createAdminClient();
+
+  const insertRow = {
+    order_reference: order.orderReference,
+    customer_id: order.customerId && order.customerId !== "guest" ? order.customerId : null,
+    customer_name: order.customerName,
+    customer_phone: order.customerPhone,
+    customer_email: order.customerEmail ?? null,
+    order_type: order.orderType,
+    basket_id: order.basketId ?? null,
+    basket_name: order.basketName ?? null,
+    shopping_list: order.shoppingList,
+    market_id: order.marketId,
+    market_name: order.marketName,
+    delivery_district_id: order.deliveryDistrictId,
+    delivery_district_name: order.deliveryDistrictName,
+    delivery_address: order.deliveryAddress,
+    delivery_window: order.deliveryWindow,
+    distance_km: order.distanceKm,
+    heavy_items_count: order.heavyItemsCount,
+    special_instructions: order.specialInstructions ?? null,
+    pricing: order.pricing,
+    shopper_id: order.shopperId ?? null,
+    shopper_name: order.shopperName ?? null,
+    shopper_phone: order.shopperPhone ?? null,
+    rider_payout: order.riderPayout,
+    receipt_photo_url: order.receiptPhotoUrl ?? null,
+    goods_photos: order.goodsPhotos ?? [],
+    status: order.status,
+    created_at: now,
+    updated_at: now,
+  };
+
+  const { data, error } = await adminClient.from("foodstuff_orders").insert(insertRow).select("*").single();
+
+  if (error || !data) {
+    throw new Error(`Failed to create foodstuff order: ${error?.message || "Unknown error"}`);
+  }
+
+  return mapFoodstuffOrder(data);
+}
+
+export async function dbUpdateFoodstuffOrder(
+  id: string,
+  updates: Partial<FoodstuffOrder>
+): Promise<FoodstuffOrder | null> {
+  const now = new Date().toISOString();
+
+  if (!SUPABASE_CONFIGURED) {
+    const { MOCK_FOODSTUFF_ORDERS } = await import("./data/mock-foodstuff-orders");
+    const index = MOCK_FOODSTUFF_ORDERS.findIndex((o) => o.id === id || o.orderReference === id);
+    if (index === -1) return null;
+    const existing = MOCK_FOODSTUFF_ORDERS[index];
+    const updated: FoodstuffOrder = {
+      ...existing,
+      ...updates,
+      updatedAt: now,
+    };
+    MOCK_FOODSTUFF_ORDERS[index] = updated;
+    return updated;
+  }
+
+  const { createAdminClient } = await import("./supabase/admin");
+  const adminClient = createAdminClient();
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const rowUpdates: Record<string, any> = {
+    updated_at: now,
+  };
+
+  if (updates.status !== undefined) rowUpdates.status = updates.status;
+  if (updates.shopperId !== undefined) rowUpdates.shopper_id = updates.shopperId;
+  if (updates.shopperName !== undefined) rowUpdates.shopper_name = updates.shopperName;
+  if (updates.shopperPhone !== undefined) rowUpdates.shopper_phone = updates.shopperPhone;
+  if (updates.receiptPhotoUrl !== undefined) rowUpdates.receipt_photo_url = updates.receiptPhotoUrl;
+  if (updates.goodsPhotos !== undefined) rowUpdates.goods_photos = updates.goodsPhotos;
+  if (updates.pricing !== undefined) rowUpdates.pricing = updates.pricing;
+  if (updates.riderPayout !== undefined) rowUpdates.rider_payout = updates.riderPayout;
+  if (updates.shoppingList !== undefined) rowUpdates.shopping_list = updates.shoppingList;
+  if (updates.shoppingStartedAt !== undefined) rowUpdates.shopping_started_at = updates.shoppingStartedAt;
+  if (updates.shoppingCompletedAt !== undefined) rowUpdates.shopping_completed_at = updates.shoppingCompletedAt;
+  if (updates.deliveredAt !== undefined) rowUpdates.delivered_at = updates.deliveredAt;
+
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+  const column = isUuid ? "id" : "order_reference";
+
+  const { data, error } = await adminClient
+    .from("foodstuff_orders")
+    .update(rowUpdates)
+    .eq(column, id)
+    .select("*")
+    .maybeSingle();
+
+  if (error || !data) {
+    return null;
+  }
+
+  return mapFoodstuffOrder(data);
+}
+

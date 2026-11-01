@@ -12,6 +12,13 @@ import Link from "next/link";
 
 const QUEUES = [
   {
+    href: "/admin/foodstuff",
+    icon: "shopping_basket",
+    title: "Foodstuff Market Runs",
+    description:
+      "Abuja market shopping orders, paper receipt verification, shopper assignment, and price variance audits.",
+  },
+  {
     href: "/admin/vendors",
     icon: "workspace_premium",
     title: "Elite applications",

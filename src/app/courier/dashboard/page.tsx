@@ -6,8 +6,9 @@ import { useAuth } from "@/hooks/useAuth";
 import { useRouter } from "next/navigation";
 import { formatPrice, haversineKm } from "@/lib/utils";
 import type { Delivery } from "@/types";
+import { CourierMarketRuns } from "@/components/courier/CourierMarketRuns";
 
-type Tab = "available" | "active" | "earnings" | "profile";
+type Tab = "available" | "market_runs" | "active" | "earnings" | "profile";
 
 const STATUS_LABELS: Record<string, string> = {
   pending: "Pending",
@@ -171,18 +172,26 @@ export default function CourierDashboardPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 bg-gray-100 dark:bg-gray-800 rounded-xl p-1 mb-6">
-        {(["available", "active", "earnings", "profile"] as Tab[]).map((tab) => (
+      <div className="flex gap-1 bg-gray-100 dark:bg-gray-800 rounded-xl p-1 mb-6 overflow-x-auto">
+        {(
+          [
+            { id: "available", label: "Available" },
+            { id: "market_runs", label: "🛒 Market Runs" },
+            { id: "active", label: "Active" },
+            { id: "earnings", label: "Earnings" },
+            { id: "profile", label: "Profile" },
+          ] as { id: Tab; label: string }[]
+        ).map(({ id, label }) => (
           <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            className={`flex-1 py-2 px-3 rounded-lg text-sm font-semibold transition-colors capitalize ${
-              activeTab === tab
+            key={id}
+            onClick={() => setActiveTab(id)}
+            className={`flex-1 py-2 px-3 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+              activeTab === id
                 ? "bg-white dark:bg-gray-700 text-gray-900 dark:text-white shadow-sm"
                 : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300"
             }`}
           >
-            {tab}
+            {label}
           </button>
         ))}
       </div>
@@ -194,6 +203,15 @@ export default function CourierDashboardPage() {
         </div>
       ) : (
         <>
+          {/* Market Runs (Foodstuff Shopping) */}
+          {activeTab === "market_runs" && (
+            <CourierMarketRuns
+              courierId={user?.id}
+              courierName={profile?.full_name}
+              courierPhone={profile?.phone}
+            />
+          )}
+
           {/* Available jobs */}
           {activeTab === "available" && (
             <div className="space-y-4">

@@ -76,6 +76,13 @@ export default function Header() {
                   Browse
                 </Link>
                 <Link
+                  href="/foodstuff"
+                  className="flex items-center gap-1.5 text-sm font-semibold text-green-700 dark:text-green-400 hover:text-green-800 dark:hover:text-green-300 transition-colors whitespace-nowrap"
+                >
+                  <span>🥬</span>
+                  Fresh Foodstuff
+                </Link>
+                <Link
                   href="/help"
                   className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 dark:text-gray-300 hover:text-green-600 dark:hover:text-green-400 transition-colors whitespace-nowrap"
                 >

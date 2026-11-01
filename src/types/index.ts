@@ -318,6 +318,10 @@ export interface Notification {
   created_at: string;
 }
 
+// === FOODSTUFF & MARKET SHOPPER (GREENPACK FRESH) ===
+export * from "./foodstuff";
+
+
 // === FAQ / HELP CENTER ===
 export interface FAQCategory {
   id: string;

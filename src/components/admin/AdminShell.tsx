@@ -45,6 +45,7 @@ import { useAuth } from "@/hooks/useAuth";
  */
 const NAV = [
   { href: "/admin", label: "Admin" },
+  { href: "/admin/foodstuff", label: "Foodstuff" },
   { href: "/admin/vendors", label: "Elite" },
   { href: "/admin/couriers", label: "Couriers" },
   { href: "/admin/outreach", label: "Outreach" },

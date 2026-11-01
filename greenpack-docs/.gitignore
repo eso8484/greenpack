@@ -1,0 +1,11 @@
+# Generated Word documents — built from the Markdown sources with pandoc:
+#   pandoc 01-developer-edition.md -o GreenPack-Cost-Analysis-DEVELOPER-Edition.docx --toc --standalone
+#   pandoc 02-client-edition.md -o GreenPack-Cost-Analysis-CLIENT-Edition.docx --toc --standalone
+# The .md files are the source of truth; these are build output, so they are ignored.
+*.docx
+
+# Office lock files
+~$*.docx
+
+# macOS
+.DS_Store

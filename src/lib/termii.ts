@@ -76,6 +76,65 @@ export async function notifyCustomerDeliveryComplete(
   await sendSMS(customerPhone, message);
 }
 
+// === FOODSTUFF & MARKET SHOPPER NOTIFICATIONS ===
+
+export async function notifyFoodstuffOrderConfirmed(
+  customerPhone: string,
+  orderRef: string
+): Promise<void> {
+  const message = `GreenPack: Market order #${orderRef} confirmed! We are assigning your personal shopper in Abuja. Track progress: greenpackdelight.com/foodstuff/order/${orderRef}`;
+  await sendSMS(customerPhone, message);
+}
+
+export async function notifyFoodstuffShopperAssigned(
+  customerPhone: string,
+  shopperName: string,
+  marketName: string,
+  orderRef: string
+): Promise<void> {
+  const message = `GreenPack: Your personal shopper ${shopperName} is assigned and heading to ${marketName} for order #${orderRef}.`;
+  await sendSMS(customerPhone, message);
+}
+
+export async function notifyFoodstuffShoppingStarted(
+  customerPhone: string,
+  shopperName: string,
+  marketName: string
+): Promise<void> {
+  const message = `GreenPack: ${shopperName} has arrived at ${marketName} and is selecting your fresh items now.`;
+  await sendSMS(customerPhone, message);
+}
+
+export async function notifyFoodstuffReceiptUploaded(
+  customerPhone: string,
+  orderRef: string,
+  actualAmount: number,
+  refundAmount?: number
+): Promise<void> {
+  const refundNote = refundAmount && refundAmount > 0 ? ` ₦${refundAmount.toLocaleString()} will be refunded to you.` : "";
+  const message = `GreenPack: Shopping done for #${orderRef}! Official receipt (₦${actualAmount.toLocaleString()}) and produce photos uploaded.${refundNote} Rider is en route. View: greenpackdelight.com/foodstuff/order/${orderRef}`;
+  await sendSMS(customerPhone, message);
+}
+
+export async function notifyFoodstuffRiderApproaching(
+  customerPhone: string,
+  riderName: string,
+  riderPhone: string
+): Promise<void> {
+  const message = `GreenPack: Rider ${riderName} is arriving at your address in approx. 15 minutes. Phone: ${riderPhone}`;
+  await sendSMS(customerPhone, message);
+}
+
+export async function notifyFoodstuffDelivered(
+  customerPhone: string,
+  orderRef: string,
+  refundAmount?: number
+): Promise<void> {
+  const refundNote = refundAmount && refundAmount > 0 ? ` Price adjustment refund of ₦${refundAmount.toLocaleString()} credited.` : "";
+  const message = `GreenPack: Order #${orderRef} delivered!${refundNote} Thank you for shopping with GreenPack Fresh.`;
+  await sendSMS(customerPhone, message);
+}
+
 function normalizePhone(phone: string): string {
   const cleaned = phone.replace(/\D/g, "");
   if (cleaned.startsWith("0") && cleaned.length === 11) {

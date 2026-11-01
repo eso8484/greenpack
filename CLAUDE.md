@@ -141,6 +141,7 @@ supabase/
   └── 020_shop_image_generations.sql               # AI shop-image usage ledger — the per-vendor daily cap
   └── 021_shop_images_complete.sql                 # shops.images_complete generated column — the display rule in SQL
   └── 022_shop_image_outreach.sql                  # image-outreach send ledger — server-written, RLS with no policies
+  └── 023_foodstuff_orders.sql                     # foodstuff_baskets & foodstuff_orders tables + RLS policies
 ```
 
 `src/lib/vendor-identity.ts` — the one home for the split vendor/customer identity rule (see
@@ -175,6 +176,9 @@ supabase/
 | `/admin/support` | Client | ✅ admin | Internal support agent console — queue, assignment, replies, resolution |
 | `/admin/couriers` | Client | ✅ admin | Courier applications queue — approve flips the applicant's `profiles.role` to `courier` |
 | `/admin/outreach` | Client | ✅ admin | Image outreach — email the owners of shops that are missing images, one at a time or in bulk |
+| `/admin/foodstuff` | Client | ✅ admin | Foodstuff market runs queue — active Abuja orders, paper receipt audits, and price reconciliations |
+| `/foodstuff` | Client | — | GreenPack Fresh — Abuja market foodstuff ordering (ready-made baskets or custom shopping list, live transparent fee calculator) |
+| `/foodstuff/order/[orderId]` | Client | — | Foodstuff order live tracking & paper receipt verification view |
 | `/terms` | Server | — | Terms of service |
 | `/privacy` | Server | — | Privacy policy |
 
