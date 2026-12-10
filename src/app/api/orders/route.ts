@@ -145,7 +145,11 @@ async function createPackageOrder(
   const subtotal = rows.reduce((sum, r) => sum + r.price * r.quantity, 0);
   const total = subtotal + quote.fee;
 
-  const { data: order, error: orderError } = await supabase
+  // Written with the service role: since migration 026 customers have no
+  // INSERT on orders or order_items, so nothing but this route (after the
+  // checks above) can create an order or set what it costs.
+  const admin = createAdminClient();
+  const { data: order, error: orderError } = await admin
     .from("orders")
     .insert({
       customer_id: userId,
@@ -176,15 +180,15 @@ async function createPackageOrder(
     throw orderError;
   }
 
-  const { error: itemsError } = await supabase
+  const { error: itemsError } = await admin
     .from("order_items")
     .insert(rows.map((row) => ({ ...row, order_id: order.id })));
   if (itemsError) {
-    await supabase.from("orders").delete().eq("id", order.id).eq("customer_id", userId);
+    await admin.from("orders").delete().eq("id", order.id).eq("customer_id", userId);
     throw itemsError;
   }
 
-  const { data: fullOrder } = await supabase
+  const { data: fullOrder } = await admin
     .from("orders")
     .select("*, order_items(*)")
     .eq("id", order.id)
@@ -392,8 +396,10 @@ export async function POST(request: Request) {
     const verifiedDeliveryFee = Number(orderData.delivery_fee ?? 0);
     const verifiedTotal = verifiedSubtotal + verifiedDeliveryFee;
 
-    // Create order with SERVER-COMPUTED totals (ignore body total_amount/subtotal).
-    const { data: order, error: orderError } = await supabase
+    // Create order with SERVER-COMPUTED totals (ignore body total_amount/subtotal),
+    // with the service role — customers have no direct write on orders (026).
+    const admin = createAdminClient();
+    const { data: order, error: orderError } = await admin
       .from("orders")
       .insert({
         ...orderData,
@@ -417,13 +423,13 @@ export async function POST(request: Request) {
     }
 
     // Create order items with verified prices.
-    const { error: itemsError } = await supabase.from("order_items").insert(
+    const { error: itemsError } = await admin.from("order_items").insert(
       verifiedItems.map((item) => ({ ...item, order_id: order.id }))
     );
 
     if (itemsError) {
       // Best-effort cleanup so failed item writes do not leave orphan orders.
-      await supabase.from("orders").delete().eq("id", order.id).eq("customer_id", user.id);
+      await admin.from("orders").delete().eq("id", order.id).eq("customer_id", user.id);
       throw itemsError;
     }
 
@@ -431,7 +437,7 @@ export async function POST(request: Request) {
     // (only create delivery AFTER payment is confirmed)
 
     // Return order with items
-    const { data: fullOrder } = await supabase
+    const { data: fullOrder } = await admin
       .from("orders")
       .select("*, order_items(*)")
       .eq("id", order.id)

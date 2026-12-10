@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 export async function GET(
   _request: Request,
@@ -121,7 +122,10 @@ export async function PUT(
       }
     }
 
-    const { data, error } = await supabase
+    // The checks above are the authorisation; the write itself uses the
+    // service role, because customers and vendors have no direct UPDATE on
+    // orders (migration 026 — it let them rewrite totals and payment status).
+    const { data, error } = await createAdminClient()
       .from("orders")
       .update({ status, updated_at: new Date().toISOString() })
       .eq("id", orderId)

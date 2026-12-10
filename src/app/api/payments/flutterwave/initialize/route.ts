@@ -131,7 +131,7 @@ export async function POST(request: Request) {
         },
       });
 
-      const { error: updateError } = await supabase
+      const { error: updateError } = await createAdminClient()
         .from("orders")
         .update({
           payment_provider: "flutterwave",
@@ -232,7 +232,7 @@ export async function POST(request: Request) {
 
     // Keep the full checkout calculation before asking the payment provider to
     // create a link. It is re-validated on the return/webhook verification.
-    const { error: preUpdateError } = await supabase
+    const { error: preUpdateError } = await createAdminClient()
       .from("orders")
       .update({
         subtotal: breakdown.subtotal,
@@ -281,7 +281,7 @@ export async function POST(request: Request) {
       },
     });
 
-    const { error: updateError } = await supabase
+    const { error: updateError } = await createAdminClient()
       .from("orders")
       .update({
         payment_provider: "flutterwave",
