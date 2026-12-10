@@ -151,8 +151,8 @@ supabase/
   └── 023_foodstuff_orders.sql                     # foodstuff_baskets & foodstuff_orders tables + RLS policies (NOT applied in prod)
   └── 024_categories_visibility.sql                # categories.is_visible (Foodstuff on, 45 off) + admin_audit_log (applied in prod)
   └── 025_packages.sql                             # packages/options/items + seed, admin_upsert_package(), order-line columns, idempotency key (applied in prod)
-  └── 026_orders_server_writes.sql                 # customers lose INSERT/UPDATE on orders + order_items — deploy the code FIRST
-  └── 027_customisation_and_assistant.sql          # catalogue_items (unpriced seed), package_items links, order snapshot, store_settings, ai_requests
+  └── 026_orders_server_writes.sql                 # customers lose INSERT/UPDATE on orders + order_items — deploy the code FIRST (applied in prod)
+  └── 027_customisation_and_assistant.sql          # catalogue_items (unpriced seed), package_items links, order snapshot, store_settings, ai_requests (applied in prod)
 ```
 
 `src/lib/vendor-identity.ts` — the one home for the split vendor/customer identity rule (see
@@ -295,7 +295,10 @@ them the site still renders (fallbacks: Foodstuff-only visibility, unpriced seed
 can be bought and the admin screens report the missing migration. Both are re-runnable and were tested
 on a fresh Supabase stack on top of 001–023. **Both are applied to production
 (`cruujajrrcmuyabuoudr`) as of 2026-12-10**, recorded in `supabase_migrations.schema_migrations`
-as `20261210034833` and `20261210034834`.
+as `20261210034833` and `20261210034834`. **027 and 026 followed the same day**, in that order around
+the deploy of `20734a5`: 027 before the code (`20261210085115`), 026 once the code was live
+(`20261210085339`). As of that day every package size and every catalogue item was still
+**unpriced** in production — nothing can be bought until the owner sets prices.
 
 
 ### Orders are server-written (migration 026)
