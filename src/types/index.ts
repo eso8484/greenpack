@@ -122,11 +122,17 @@ export interface Review {
 }
 
 // === CART ===
-export type CartItemType = "product" | "service";
+export type CartItemType = "product" | "service" | "package";
 
 export interface CartItem {
+  /**
+   * Line id. For products and services it is the row's uuid; for a package it
+   * is `pkg:<packageId>:<optionId>`, so adding the same size twice merges into
+   * one line rather than duplicating it.
+   */
   id: string;
   type: CartItemType;
+  /** Empty for a package — Green Pack Delight is the seller, not a shop. */
   shopId: string;
   shopName: string;
   name: string;
@@ -134,6 +140,15 @@ export interface CartItem {
   quantity: number;
   image?: string;
   notes?: string;
+  // ── Package lines only ──────────────────────────────────────────────────
+  packageId?: string;
+  optionId?: string;
+  /** "Single", "Student", "Standard" — printed on the order and packing slip. */
+  optionLabel?: string;
+  packageSlug?: string;
+  packageCategory?: import("./packages").PackageCategory;
+  /** Printed on the card that goes in the box. */
+  giftNote?: string;
 }
 
 // === CHECKOUT ===
@@ -230,14 +245,21 @@ export interface Order {
 export interface OrderItem {
   id: string;
   order_id: string;
-  shop_id: string;
-  item_type: "product" | "service";
+  /** Null on a package line — packages are sold by Green Pack Delight itself. */
+  shop_id: string | null;
+  item_type: "product" | "service" | "package";
   item_id?: string;
   name: string;
   price: number;
   quantity: number;
   image?: string;
   notes?: string;
+  // Package lines (migration 025). Kept as text on the line, not only as ids,
+  // so an order still reads correctly after a package is hidden or renamed.
+  package_id?: string | null;
+  package_option_id?: string | null;
+  option_label?: string | null;
+  gift_note?: string | null;
 }
 
 // === COURIER & DELIVERY ===
@@ -370,3 +392,6 @@ export interface SupportMessage {
   metadata?: Record<string, unknown>;
   created_at: string;
 }
+
+// === FOOD PACKAGES (single-seller store) ===
+export * from "./packages";

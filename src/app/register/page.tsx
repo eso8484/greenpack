@@ -149,7 +149,7 @@ export default function RegisterPage() {
       if (signInError) {
         window.location.assign("/login");
       } else {
-        window.location.assign("/browse");
+        window.location.assign("/");
       }
     } catch {
       setError("Network error. Please try again.");

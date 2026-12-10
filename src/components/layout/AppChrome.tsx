@@ -1,9 +1,18 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import Header from "@/components/layout/Header";
 import Footer from "@/components/layout/Footer";
-import SupportWidget from "@/components/support/SupportWidget";
+import { StorefrontModeProvider } from "@/components/providers/StorefrontModeProvider";
+
+// The support widget is ~1,250 lines plus framer-motion, on every storefront
+// page. Loading it after the page is interactive keeps it off the critical path
+// (build prompt §9: under three seconds on a typical mobile connection); the
+// launcher simply appears a beat later.
+const SupportWidget = dynamic(() => import("@/components/support/SupportWidget"), {
+  ssr: false,
+});
 
 // Which routes wear the storefront Header/Footer.
 //
@@ -52,6 +61,7 @@ export default function AppChrome({
   onVendorHost = false,
   onCourierHost = false,
   onAdminHost = false,
+  foodstuffOnly = true,
 }: {
   children: React.ReactNode;
   /**
@@ -61,6 +71,8 @@ export default function AppChrome({
   onVendorHost?: boolean;
   onCourierHost?: boolean;
   onAdminHost?: boolean;
+  /** FOODSTUFF_ONLY, read on the server (src/lib/storefront-mode.ts). */
+  foodstuffOnly?: boolean;
 }) {
   const pathname = usePathname() || "";
   const isStandalone =
@@ -76,16 +88,24 @@ export default function AppChrome({
     STANDALONE_EXACT.includes(pathname);
 
   if (isStandalone) {
-    return <>{children}</>;
+    return <StorefrontModeProvider foodstuffOnly={foodstuffOnly}>{children}</StorefrontModeProvider>;
   }
 
   return (
-    <>
+    <StorefrontModeProvider foodstuffOnly={foodstuffOnly}>
+      <a
+        href="#main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-full focus:bg-forest focus:px-5 focus:py-3 focus:text-sm focus:font-semibold focus:text-ivory"
+      >
+        Skip to content
+      </a>
       <Header />
-      <main className="min-h-screen bg-[#f6f8f7] dark:bg-gray-900">{children}</main>
+      <main id="main" className="min-h-screen bg-ivory dark:bg-forest-950">
+        {children}
+      </main>
       <Footer />
       {/* Global floating support launcher — hides itself on dashboard routes. */}
       <SupportWidget />
-    </>
+    </StorefrontModeProvider>
   );
 }

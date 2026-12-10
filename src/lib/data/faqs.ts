@@ -1,252 +1,216 @@
 import { FAQCategory, FAQItem } from "@/types";
+import {
+  DELIVERY_BASE_FEE,
+  DELIVERY_MAX_FEE,
+  DELIVERY_RATE_PER_KM,
+  SUPPORT_EMAIL,
+  WHATSAPP_DISPLAY,
+} from "@/lib/constants";
+
+/**
+ * Help Centre content for the package store (build prompt §13.9: help pages
+ * reworded to mention only food). Also searched by the support widget and the
+ * support assistant (src/lib/support-chat.ts), so answers stay factual: every
+ * statement here matches what the site actually does today — online payment
+ * only, Abuja-only delivery, the real fee formula, gift notes on the card.
+ *
+ * The marketplace's FAQs are kept in ./faqs-marketplace.ts.
+ */
+
+const naira = (n: number) => `₦${n.toLocaleString("en-NG")}`;
 
 export const faqCategories: FAQCategory[] = [
-  {
-    id: "getting-started",
-    name: "Getting Started",
-    description: "Learn the basics of using GreenPack",
-    icon: "🚀",
-    slug: "getting-started",
-  },
-  {
-    id: "ordering",
-    name: "How to Order",
-    description: "Place orders and book services",
-    icon: "🛒",
-    slug: "how-to-order",
-  },
-  {
-    id: "payment",
-    name: "Payment & Pricing",
-    description: "Payment methods and pricing info",
-    icon: "💳",
-    slug: "payment-pricing",
-  },
-  {
-    id: "tracking",
-    name: "Track & Manage Orders",
-    description: "Track and manage your bookings",
-    icon: "📦",
-    slug: "track-orders",
-  },
-  {
-    id: "support",
-    name: "Contact & Support",
-    description: "Get help and contact vendors",
-    icon: "💬",
-    slug: "contact-support",
-  },
-  {
-    id: "account",
-    name: "Account Help",
-    description: "Manage your account settings",
-    icon: "👤",
-    slug: "account-help",
-  },
+  { id: "packages", name: "Our packages", description: "What's inside and which size to choose", icon: "🧺", slug: "packages" },
+  { id: "ordering", name: "Ordering", description: "From choosing a package to paying", icon: "🛒", slug: "ordering" },
+  { id: "delivery", name: "Delivery", description: "Where we deliver and what it costs", icon: "🚚", slug: "delivery" },
+  { id: "payment", name: "Payment", description: "How to pay, and keeping it secure", icon: "💳", slug: "payment" },
+  { id: "gifts", name: "Gifts & occasions", description: "Gift boxes, notes and sending to others", icon: "🎁", slug: "gifts" },
+  { id: "account", name: "Account & orders", description: "Your account, orders and support", icon: "👤", slug: "account" },
 ];
 
 export const faqItems: FAQItem[] = [
-  // Getting Started
+  // ── Our packages ──────────────────────────────────────────────────────────
   {
-    id: "faq-1",
-    categoryId: "getting-started",
-    question: "What is GreenPack?",
+    id: "pkg-1",
+    categoryId: "packages",
+    question: "What is Green Pack Delight?",
     answer:
-      "GreenPack (Green Pack Delight) is a Nigerian service and shop discovery platform that connects customers with local vendors. You can browse shops, discover services like laundry, barbershops, phone repair, fashion, food delivery, and more. Connect with providers via phone, WhatsApp, or inquiry forms.",
-    keywords: ["greenpack", "what is", "about", "platform", "nigeria"],
+      "Green Pack Delight sells foodstuff packages: a month of everyday staples, proteins, cooking essentials and breakfast items, checked and packed by our own team and delivered across Abuja. We also make gift boxes for birthdays, the festive season, weddings and namings, and to say thank you.",
+    keywords: ["about", "what is", "green pack delight", "greenpack", "foodstuff", "packages"],
   },
   {
-    id: "faq-2",
-    categoryId: "getting-started",
-    question: "How do I browse shops and services?",
+    id: "pkg-2",
+    categoryId: "packages",
+    question: "Which package should I choose?",
     answer:
-      'Click on "Browse" in the main navigation or use the search bar to find specific shops, services, or products. You can filter by category, location, ratings, and more to find exactly what you need.',
-    keywords: ["browse", "search", "find", "shops", "services", "filter"],
+      "Student is for one student (Single) or a shared room or flat (Student). Family is for a household of four to five people, and Large Family for eight to ten. Each package is built from what one person eats in a day, for 30 days. Every package page lists exactly what's inside for the size you pick.",
+    keywords: ["choose", "which", "size", "student", "family", "large family", "single", "shared", "household"],
   },
   {
-    id: "faq-3",
-    categoryId: "getting-started",
-    question: "Do I need to create an account to browse?",
+    id: "pkg-3",
+    categoryId: "packages",
+    question: "What's inside a package?",
     answer:
-      "No, you can browse all shops, services, and products without creating an account. However, creating an account allows you to save favorites, track orders, and get personalized recommendations.",
-    keywords: ["account", "signup", "register", "browse", "login"],
+      "Open any package and scroll to \"What's inside\": every item and its quantity, grouped under Grains and staples, Proteins, Cooking essentials, and Breakfast and drinks. Switching the size on the Student package updates the list. You can also search for a food — such as rice, eggs or semovita — to see which packages contain it.",
+    keywords: ["inside", "contents", "items", "list", "quantity", "rice", "beans", "garri", "eggs"],
   },
   {
-    id: "faq-4",
-    categoryId: "getting-started",
-    question: "Is GreenPack available across Nigeria?",
+    id: "pkg-4",
+    categoryId: "packages",
+    question: "Can I swap items or build my own package?",
     answer:
-      "Yes! GreenPack connects you with vendors across Nigeria. You can filter shops by location to find services near you. Each shop listing includes their exact address and service area.",
-    keywords: ["location", "nigeria", "available", "cities", "areas"],
+      "Not at the moment — each package comes as listed so we can pack it quickly and price it fairly. If you have a special requirement, message us before you order and we'll tell you what we can do.",
+    keywords: ["swap", "change", "custom", "build", "replace", "remove item"],
+  },
+  {
+    id: "pkg-5",
+    categoryId: "packages",
+    question: "How fresh are the items?",
+    answer:
+      "Every item is sealed and checked before it goes in the box, and best-before dates are printed on each pack. Fresh produce such as tomatoes, pepper and onions should be used first.",
+    keywords: ["fresh", "freshness", "expiry", "best before", "quality", "checked"],
   },
 
-  // How to Order
+  // ── Ordering ──────────────────────────────────────────────────────────────
   {
-    id: "faq-5",
+    id: "ord-1",
     categoryId: "ordering",
-    question: "How do I place an order or book a service?",
+    question: "How do I place an order?",
     answer:
-      "Browse to find the shop or service you want, add items to your cart, then proceed to checkout. You'll provide your contact details and can add special notes. The vendor will contact you directly to confirm and arrange delivery or service appointment.",
-    keywords: ["order", "book", "purchase", "checkout", "cart"],
+      "Choose a package and tap View package, pick a size if it has one, then Add to cart. Go to checkout, choose your delivery address from the suggestions, and pay securely. You'll get an email confirming your order straight away.",
+    keywords: ["order", "how", "buy", "place order", "checkout", "add to cart"],
   },
   {
-    id: "faq-6",
+    id: "ord-2",
     categoryId: "ordering",
-    question: "Can I order from multiple shops at once?",
+    question: "Do I need an account to order?",
     answer:
-      "Yes! You can add products and services from multiple shops to your cart. At checkout, your order will be grouped by shop, and each vendor will contact you separately to arrange their portion of your order.",
-    keywords: ["multiple", "shops", "vendors", "cart", "order"],
+      "Yes — you sign in at checkout so we can send your receipt and you can follow your order from your account. Creating an account only takes a minute.",
+    keywords: ["account", "sign in", "login", "guest", "register"],
   },
   {
-    id: "faq-7",
+    id: "ord-3",
     categoryId: "ordering",
-    question: "How do I add special instructions to my order?",
+    question: "Can I order more than one package?",
     answer:
-      "When adding items to your cart, you can add notes for each item. At checkout, there's also a general message field where you can provide additional instructions for the vendor.",
-    keywords: ["instructions", "notes", "special", "request", "custom"],
+      "Yes. Add as many packages and sizes as you need — they arrive together on one order. You can change quantities in your cart before you pay.",
+    keywords: ["multiple", "more than one", "several", "quantity", "two"],
   },
   {
-    id: "faq-8",
+    id: "ord-4",
     categoryId: "ordering",
-    question: "What happens after I submit my order?",
+    question: "Why can't I add a package to my cart?",
     answer:
-      "After you submit your order, the vendor receives your request along with your contact details. They will reach out to you via phone or WhatsApp to confirm availability, finalize pricing, arrange payment, and schedule delivery or service appointment.",
-    keywords: ["after", "submit", "next", "confirmation", "vendor contact"],
+      "A package shows \"Price coming soon\" while its price is still being set, and can be ordered as soon as it's priced. If something in your cart is no longer available, we remove it and tell you why.",
+    keywords: ["can't add", "coming soon", "unavailable", "price", "cart", "removed"],
   },
 
-  // Payment & Pricing
+  // ── Delivery ──────────────────────────────────────────────────────────────
   {
-    id: "faq-9",
-    categoryId: "payment",
-    question: "What payment methods are accepted?",
+    id: "del-1",
+    categoryId: "delivery",
+    question: "Where do you deliver?",
     answer:
-      "Payment methods vary by vendor. Most shops accept cash, bank transfers, and mobile money. Some also accept card payments. When the vendor contacts you, they'll explain their accepted payment methods and arrange payment details.",
-    keywords: ["payment", "methods", "cash", "transfer", "card", "pay"],
+      "We deliver within Abuja (FCT) only for now. Choose your address from the suggestions at checkout and we'll confirm whether it's inside our delivery area before you pay.",
+    keywords: ["where", "area", "abuja", "fct", "location", "deliver to", "lagos", "outside"],
   },
   {
-    id: "faq-10",
-    categoryId: "payment",
-    question: "Do I pay through GreenPack?",
-    answer:
-      "No, GreenPack is a discovery platform. All payments are made directly to the vendor using their preferred payment method. This allows you to negotiate and choose the payment option that works best for both parties.",
-    keywords: ["payment", "greenpack", "direct", "vendor", "platform"],
+    id: "del-2",
+    categoryId: "delivery",
+    question: "How much is delivery?",
+    answer: `Delivery is worked out from the distance between our packing hub and your address: ${naira(DELIVERY_BASE_FEE)}, plus ${naira(DELIVERY_RATE_PER_KM)} per kilometre, and never more than ${naira(DELIVERY_MAX_FEE)}. You see the exact fee at checkout before you pay.`,
+    keywords: ["delivery fee", "cost", "how much", "shipping", "charge", "price"],
   },
   {
-    id: "faq-11",
-    categoryId: "payment",
-    question: "Are the prices on the website final?",
+    id: "del-3",
+    categoryId: "delivery",
+    question: "What happens after I pay?",
     answer:
-      "Prices listed are the vendor's standard rates, but some prices (marked as 'negotiable' or 'starting from') may vary based on your specific needs. The vendor will confirm the final price when they contact you.",
-    keywords: ["price", "cost", "final", "negotiable", "rates"],
-  },
-  {
-    id: "faq-12",
-    categoryId: "payment",
-    question: "Are there any hidden fees?",
-    answer:
-      "GreenPack doesn't charge customers any fees for browsing or connecting with vendors. However, vendors may have their own delivery fees, service charges, or minimum order requirements. Always confirm the total cost with the vendor before finalizing your order.",
-    keywords: ["fees", "charges", "hidden", "delivery", "service charge"],
+      "We check every item, pack your box and dispatch it with a rider to the address you chose. Add a delivery note at checkout — a gate code, a landmark, or the best time to call — so the rider finds you easily.",
+    keywords: ["after", "next", "dispatch", "rider", "when", "arrive"],
   },
 
-  // Track & Manage Orders
+  // ── Payment ───────────────────────────────────────────────────────────────
   {
-    id: "faq-13",
-    categoryId: "tracking",
-    question: "How do I track my order?",
+    id: "pay-1",
+    categoryId: "payment",
+    question: "How can I pay?",
     answer:
-      "Since orders are fulfilled directly by vendors, you'll track your order through direct communication with them via phone or WhatsApp. They'll update you on preparation, dispatch, and estimated delivery time.",
-    keywords: ["track", "order", "status", "delivery", "update"],
+      "You pay online at checkout on Flutterwave's secure page, by card, bank transfer or USSD. Payment on delivery isn't available yet.",
+    keywords: ["pay", "payment", "card", "transfer", "ussd", "flutterwave", "cash", "pay on delivery"],
   },
   {
-    id: "faq-14",
-    categoryId: "tracking",
-    question: "Can I cancel or modify my order?",
+    id: "pay-2",
+    categoryId: "payment",
+    question: "Is my payment secure?",
     answer:
-      "Contact the vendor directly as soon as possible to request changes or cancellations. Each vendor has their own cancellation policy. For the best results, reach out before the vendor begins preparing your order or service.",
-    keywords: ["cancel", "modify", "change", "order", "refund"],
+      "Yes. Payment happens on Flutterwave's secure checkout, so your card details never reach our servers. Tapping Pay twice by accident won't create a second order — it takes you back to the same payment.",
+    keywords: ["secure", "safe", "card details", "fraud", "double", "charged twice"],
   },
   {
-    id: "faq-15",
-    categoryId: "tracking",
-    question: "What if my order is delayed?",
+    id: "pay-3",
+    categoryId: "payment",
+    question: "Are prices final?",
     answer:
-      "Contact the vendor directly for updates on delayed orders. They can provide specific information about your order status and new estimated delivery time. You can find their contact information in your order confirmation or on their shop page.",
-    keywords: ["delay", "late", "order", "delivery", "time"],
-  },
-  {
-    id: "faq-16",
-    categoryId: "tracking",
-    question: "How long does delivery take?",
-    answer:
-      "Delivery times vary by vendor, location, and service type. When placing your order, check the shop's service area and operating hours. The vendor will provide an estimated delivery or service time when they contact you to confirm your order.",
-    keywords: ["delivery", "time", "how long", "duration", "shipping"],
+      "Yes. The price on each package is what you pay for it, in naira. The only addition is delivery, which you see at checkout before paying.",
+    keywords: ["price", "final", "hidden fees", "extra", "naira", "cost"],
   },
 
-  // Contact & Support
+  // ── Gifts & occasions ─────────────────────────────────────────────────────
   {
-    id: "faq-17",
-    categoryId: "support",
-    question: "How do I contact a vendor?",
+    id: "gift-1",
+    categoryId: "gifts",
+    question: "Which occasions do you make gift boxes for?",
     answer:
-      "Each shop page displays contact information including phone number, email, and WhatsApp (if available). You can reach out directly or submit an inquiry through their shop page. After placing an order, vendors will also contact you.",
-    keywords: ["contact", "vendor", "shop", "phone", "whatsapp", "email"],
+      "Birthday, Festive Season, Wedding and Naming, and Thank You. Each gift box is wrapped with ribbon and comes with a handwritten card.",
+    keywords: ["gift", "occasion", "birthday", "festive", "christmas", "sallah", "wedding", "naming", "thank you", "hamper"],
   },
   {
-    id: "faq-18",
-    categoryId: "support",
-    question: "What if a vendor doesn't respond?",
+    id: "gift-2",
+    categoryId: "gifts",
+    question: "Can I add a gift note?",
     answer:
-      "If a vendor doesn't respond within 24 hours, try contacting them through an alternative method (phone if you used WhatsApp, or vice versa). You can also browse for alternative vendors offering similar services. If the issue persists, contact GreenPack support.",
-    keywords: ["no response", "vendor", "not responding", "contact", "issue"],
+      "Yes. Gift boxes always have a gift note box, and you can add one to any monthly package too. Your message (up to 300 characters) is written on the card in the box, and you can still edit it in your cart before you pay.",
+    keywords: ["gift note", "message", "card", "note", "personal message"],
   },
   {
-    id: "faq-19",
-    categoryId: "support",
-    question: "How do I report a problem with a vendor?",
+    id: "gift-3",
+    categoryId: "gifts",
+    question: "Can I send a package to someone else?",
     answer:
-      "If you experience issues with a vendor, first try to resolve it directly with them. If the issue can't be resolved, contact GreenPack support with details about the vendor and the issue. We take all complaints seriously and investigate accordingly.",
-    keywords: ["report", "problem", "issue", "complaint", "vendor", "bad"],
-  },
-  {
-    id: "faq-20",
-    categoryId: "support",
-    question: "How can I contact GreenPack support?",
-    answer:
-      "You can reach GreenPack support through the contact information in the footer, or send us an email. We're here to help with platform questions, vendor issues, or any other concerns you may have.",
-    keywords: ["greenpack", "support", "contact", "help", "customer service"],
+      "Yes. At checkout, choose their address as the delivery address and add their name and phone number in the delivery note, so the rider can reach them.",
+    keywords: ["someone else", "send to", "recipient", "another address", "gift for"],
   },
 
-  // Account Help
+  // ── Account & orders ──────────────────────────────────────────────────────
   {
-    id: "faq-21",
+    id: "acc-1",
     categoryId: "account",
-    question: "How do I create an account?",
+    question: "Where can I see my order?",
     answer:
-      'Click the "Sign Up" button in the top navigation bar. Provide your name, email, and create a password. You\'ll receive a confirmation email to verify your account. Once verified, you can start using personalized features.',
-    keywords: ["signup", "register", "account", "create", "join"],
+      "Sign in and open My orders & account from the menu. Each order shows its packages, sizes, gift notes, delivery fee and status. Your confirmation email has the same details.",
+    keywords: ["track", "order", "status", "my orders", "history", "receipt"],
   },
   {
-    id: "faq-22",
+    id: "acc-2",
+    categoryId: "account",
+    question: "Can I cancel or change my order?",
+    answer: `Contact us as soon as possible — on WhatsApp at ${WHATSAPP_DISPLAY} or by email at ${SUPPORT_EMAIL} — with your order number, and we'll help before your box is dispatched.`,
+    keywords: ["cancel", "change", "modify", "refund", "mistake"],
+  },
+  {
+    id: "acc-3",
     categoryId: "account",
     question: "I forgot my password. How do I reset it?",
     answer:
-      'Click "Login" then select "Forgot Password". Enter your email address and we\'ll send you a password reset link. Open the most recent email and tap the reset link to set a new password. If the link opens the wrong page, request a fresh reset email and use the latest link only. Reset links can expire quickly and only the newest link should be used. You can start on one device and finish on another as long as the link is still valid.',
+      'Tap Sign in, then "Forgot password". Enter your email and we\'ll send you a reset link. Use the most recent email only — reset links expire quickly.',
     keywords: ["password", "forgot", "reset", "login", "access"],
   },
   {
-    id: "faq-23",
+    id: "acc-4",
     categoryId: "account",
-    question: "Can I change my email address?",
-    answer:
-      "Yes, you can update your email address in your account settings. Log in, go to your profile settings, and update your email. You'll need to verify the new email address before the change takes effect.",
-    keywords: ["email", "change", "update", "account", "settings"],
-  },
-  {
-    id: "faq-24",
-    categoryId: "account",
-    question: "How do I become a vendor on GreenPack?",
-    answer:
-      'Click "Sell on GreenPack" in the navigation menu to access the vendor registration portal. You\'ll provide your business information, upload photos and videos, and list your services or products. Our team will review your application and get back to you within 48 hours.',
-    keywords: ["vendor", "seller", "sell", "shop owner", "business", "register"],
+    question: "How do I contact Green Pack Delight?",
+    answer: `Chat with us using the chat button on any page, email ${SUPPORT_EMAIL}, or message us on WhatsApp at ${WHATSAPP_DISPLAY}.`,
+    keywords: ["contact", "support", "help", "customer service", "whatsapp", "email", "phone"],
   },
 ];

@@ -1,25 +1,29 @@
 "use client";
 
+import Link from "next/link";
 import CartItemList from "@/components/cart/CartItemList";
 import CartSummary from "@/components/cart/CartSummary";
+import { eyebrow } from "@/components/packages/styles";
 
 export default function CartPage() {
   return (
-    <div className="max-w-7xl mx-auto px-4 py-8">
-      <div className="flex items-center gap-3 mb-6">
-        <span className="flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-br from-green-500 to-emerald-500 text-white shadow-lg shadow-green-500/25">
-          <span className="material-symbols-outlined">shopping_cart</span>
-        </span>
-        <h1 className="text-2xl md:text-3xl font-black text-gray-900 dark:text-white tracking-tight">
-          Your cart
-        </h1>
+    <div className="mx-auto max-w-6xl px-4 pb-20 pt-8 md:px-6 md:pt-12">
+      <p className={eyebrow}>Your cart</p>
+      <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
+        <h1 className="font-display text-3xl text-forest dark:text-ivory md:text-4xl">Ready when you are</h1>
+        <Link
+          href="/packages"
+          className="text-sm font-medium text-forest underline-offset-4 hover:underline dark:text-ivory"
+        >
+          Continue shopping
+        </Link>
       </div>
-      <div className="flex flex-col lg:flex-row gap-8">
-        <div className="flex-1 min-w-0">
+      <div className="mt-8 flex flex-col gap-8 lg:flex-row">
+        <div className="min-w-0 flex-1">
           <CartItemList />
         </div>
-        <div className="w-full lg:w-80 shrink-0">
-          <div className="lg:sticky lg:top-24">
+        <div className="w-full shrink-0 lg:w-[22rem]">
+          <div className="lg:sticky lg:top-28">
             <CartSummary />
           </div>
         </div>

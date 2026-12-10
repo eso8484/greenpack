@@ -2,11 +2,14 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { flutterwaveCheckSubaccount } from "@/lib/flutterwave";
+import { PURCHASE_REFUSAL_MESSAGE, resolvePurchasableOptions } from "@/lib/packages";
+import { quotePackageDelivery } from "@/lib/delivery-hub";
+import { visibleShopCategoryIds } from "@/lib/catalog-visibility";
+import { GIFT_NOTE_MAX } from "@/lib/package-utils";
 import { z } from "zod";
 
-const OrderItemSchema = z.object({
+const MarketItemFields = {
   shop_id: z.string().uuid(),
-  item_type: z.enum(["product", "service"]),
   // Required: server re-fetches the row to enforce canonical price/name.
   item_id: z.string().uuid(),
   name: z.string(),
@@ -16,7 +19,28 @@ const OrderItemSchema = z.object({
   quantity: z.number().int().positive().max(99),
   image: z.string().optional(),
   notes: z.string().max(500).optional(),
+};
+
+const ProductItemSchema = z.object({ item_type: z.literal("product"), ...MarketItemFields });
+const ServiceItemSchema = z.object({ item_type: z.literal("service"), ...MarketItemFields });
+
+/**
+ * A package line. Nothing about its price, name or size label is accepted from
+ * the browser — only which package, which size, how many, and the card message.
+ */
+const PackageItemSchema = z.object({
+  item_type: z.literal("package"),
+  package_id: z.string().uuid(),
+  package_option_id: z.string().uuid(),
+  quantity: z.number().int().positive().max(10),
+  gift_note: z.string().max(GIFT_NOTE_MAX).optional(),
 });
+
+const OrderItemSchema = z.discriminatedUnion("item_type", [
+  ProductItemSchema,
+  ServiceItemSchema,
+  PackageItemSchema,
+]);
 
 const CreateOrderSchema = z.object({
   total_amount: z.number().positive(),
@@ -24,20 +48,149 @@ const CreateOrderSchema = z.object({
   delivery_fee: z.number().nonnegative().optional(),
   delivery_distance_km: z.number().nonnegative().nullable().optional(),
   customer_info: z.object({
-    fullName: z.string(),
+    fullName: z.string().trim().min(1).max(120),
     email: z.string().email(),
-    phone: z.string(),
-    address: z.string().optional(),
-    message: z.string().optional(),
+    phone: z.string().trim().min(3).max(30),
+    address: z.string().max(400).optional(),
+    message: z.string().max(500).optional(),
     // Coords from the customer's selected delivery address — used to compute
     // courier distance + navigation on the delivery record.
     lat: z.number().finite().optional(),
     lng: z.number().finite().optional(),
   }),
   needs_delivery: z.boolean().optional(),
-  notes: z.string().optional(),
-  items: z.array(OrderItemSchema).min(1),
+  notes: z.string().max(1000).optional(),
+  /**
+   * One per checkout attempt, generated in the browser. A repeat of the same
+   * key — a double tap on Pay, a retry after a dropped connection — returns the
+   * order already written instead of writing a second one. The unique index in
+   * migration 025 makes that hold even when two requests race.
+   */
+  idempotency_key: z.string().uuid().optional(),
+  items: z.array(OrderItemSchema).min(1).max(30),
 });
+
+type PackageLine = z.infer<typeof PackageItemSchema>;
+type MarketLine = z.infer<typeof ProductItemSchema> | z.infer<typeof ServiceItemSchema>;
+type CreateOrderInput = z.infer<typeof CreateOrderSchema>;
+type ServerClient = Awaited<ReturnType<typeof createClient>>;
+
+async function findOrderByKey(supabase: ServerClient, customerId: string, key: string) {
+  const { data } = await supabase
+    .from("orders")
+    .select("*, order_items(*)")
+    .eq("customer_id", customerId)
+    .eq("idempotency_key", key)
+    .maybeSingle();
+  return data;
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return Boolean(err && typeof err === "object" && (err as { code?: string }).code === "23505");
+}
+
+/**
+ * A package order: Green Pack Delight is the seller, so there is no shop, no
+ * payout split, and the delivery fee is computed here from the packing hub —
+ * never taken from the request.
+ */
+async function createPackageOrder(
+  supabase: ServerClient,
+  userId: string,
+  input: CreateOrderInput,
+  lines: PackageLine[]
+) {
+  const checks = await resolvePurchasableOptions(
+    lines.map((l) => ({ packageId: l.package_id, optionId: l.package_option_id })),
+    { requireDatabase: true }
+  );
+  const refused = checks.find((c) => !c.ok);
+  if (refused && !refused.ok) {
+    return NextResponse.json(
+      { success: false, reason: refused.reason, error: PURCHASE_REFUSAL_MESSAGE[refused.reason] },
+      { status: refused.reason === "catalogue_unavailable" ? 503 : 409 }
+    );
+  }
+
+  const { lat, lng } = input.customer_info;
+  if (typeof lat !== "number" || typeof lng !== "number" || !input.customer_info.address?.trim()) {
+    return NextResponse.json(
+      { success: false, error: "Choose your delivery address from the suggestions so we can deliver your package." },
+      { status: 400 }
+    );
+  }
+  const quote = quotePackageDelivery(lat, lng);
+  if (!quote.ok) {
+    return NextResponse.json({ success: false, error: quote.reason }, { status: 409 });
+  }
+
+  const rows = lines.map((line, i) => {
+    const check = checks[i];
+    if (!check.ok) throw new Error("unreachable");
+    return {
+      item_type: "package" as const,
+      shop_id: null,
+      item_id: check.option.id,
+      package_id: check.pkg.id,
+      package_option_id: check.option.id,
+      name: check.pkg.name,
+      option_label: check.option.label,
+      price: check.option.priceNgn as number,
+      quantity: line.quantity,
+      image: check.pkg.imageUrl,
+      gift_note: line.gift_note?.trim() || null,
+    };
+  });
+
+  const subtotal = rows.reduce((sum, r) => sum + r.price * r.quantity, 0);
+  const total = subtotal + quote.fee;
+
+  const { data: order, error: orderError } = await supabase
+    .from("orders")
+    .insert({
+      customer_id: userId,
+      total_amount: total,
+      subtotal,
+      delivery_fee: quote.fee,
+      delivery_distance_km: quote.distanceKm,
+      // Green Pack Delight keeps the whole subtotal; the delivery fee is the
+      // courier's. There is no vendor to pay out.
+      platform_fee: subtotal,
+      vendor_payout: 0,
+      courier_payout: quote.fee,
+      customer_info: input.customer_info,
+      needs_delivery: true,
+      notes: input.notes,
+      payment_provider: "flutterwave",
+      payment_currency: "NGN",
+      idempotency_key: input.idempotency_key ?? null,
+    })
+    .select()
+    .single();
+
+  if (orderError) {
+    if (input.idempotency_key && isUniqueViolation(orderError)) {
+      const existing = await findOrderByKey(supabase, userId, input.idempotency_key);
+      if (existing) return NextResponse.json({ success: true, data: existing, replayed: true });
+    }
+    throw orderError;
+  }
+
+  const { error: itemsError } = await supabase
+    .from("order_items")
+    .insert(rows.map((row) => ({ ...row, order_id: order.id })));
+  if (itemsError) {
+    await supabase.from("orders").delete().eq("id", order.id).eq("customer_id", userId);
+    throw itemsError;
+  }
+
+  const { data: fullOrder } = await supabase
+    .from("orders")
+    .select("*, order_items(*)")
+    .eq("id", order.id)
+    .single();
+  return NextResponse.json({ success: true, data: fullOrder }, { status: 201 });
+}
 
 export async function POST(request: Request) {
   try {
@@ -56,7 +209,51 @@ export async function POST(request: Request) {
       );
     }
 
-    const { items, ...orderData } = parsed.data;
+    const { items: allItems, idempotency_key, ...orderData } = parsed.data;
+
+    // A repeated checkout attempt returns the order it already wrote.
+    if (idempotency_key) {
+      const existing = await findOrderByKey(supabase, user.id, idempotency_key);
+      if (existing) {
+        return NextResponse.json({ success: true, data: existing, replayed: true });
+      }
+    }
+
+    const packageLines = allItems.filter((i): i is PackageLine => i.item_type === "package");
+    const items = allItems.filter((i): i is MarketLine => i.item_type !== "package");
+
+    if (packageLines.length > 0 && items.length > 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Packages are checked out on their own. Please remove the other items, or order them separately.",
+        },
+        { status: 400 }
+      );
+    }
+    if (packageLines.length > 0) {
+      return createPackageOrder(supabase, user.id, parsed.data, packageLines);
+    }
+
+    // ── Marketplace order ─────────────────────────────────────────────────────
+    // While FOODSTUFF_ONLY is on, a line whose shop sits in a hidden category is
+    // refused here even if the request was built by hand (build prompt §13.4).
+    const visibleCategories = await visibleShopCategoryIds();
+    if (visibleCategories !== null) {
+      const ids = Array.from(new Set(items.map((i) => i.shop_id)));
+      const { data: lineShops } = await supabase.from("shops").select("id, category_id").in("id", ids);
+      const categoryOf = new Map((lineShops ?? []).map((s) => [s.id, s.category_id as string | null]));
+      const hidden = items.find((i) => {
+        const category = categoryOf.get(i.shop_id);
+        return !category || !visibleCategories.includes(category);
+      });
+      if (hidden) {
+        return NextResponse.json(
+          { success: false, error: `${hidden.name} is no longer available. Please remove it from your cart.` },
+          { status: 409 }
+        );
+      }
+    }
 
     // SECURITY: recompute every line-item price server-side from the canonical
     // products/services row. Client-supplied `price` is ignored to prevent
@@ -206,11 +403,18 @@ export async function POST(request: Request) {
         customer_id: user.id,
         payment_provider: "flutterwave",
         payment_currency: "NGN",
+        idempotency_key: idempotency_key ?? null,
       })
       .select()
       .single();
 
-    if (orderError) throw orderError;
+    if (orderError) {
+      if (idempotency_key && isUniqueViolation(orderError)) {
+        const existing = await findOrderByKey(supabase, user.id, idempotency_key);
+        if (existing) return NextResponse.json({ success: true, data: existing, replayed: true });
+      }
+      throw orderError;
+    }
 
     // Create order items with verified prices.
     const { error: itemsError } = await supabase.from("order_items").insert(

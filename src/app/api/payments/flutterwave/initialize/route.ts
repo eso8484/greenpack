@@ -8,6 +8,9 @@ import {
   flutterwaveCheckSubaccount,
 } from "@/lib/flutterwave";
 
+/** How long a minted payment link is reused for the same unpaid order. */
+const LINK_REUSE_MS = 30 * 60 * 1000;
+
 const InitializeSchema = z.object({
   orderId: z.string().uuid(),
   email: z.string().email(),
@@ -42,7 +45,9 @@ export async function POST(request: Request) {
 
     const { data: order, error: orderError } = await supabase
       .from("orders")
-      .select("id, customer_id, total_amount, payment_status, delivery_fee, subtotal")
+      .select(
+        "id, customer_id, total_amount, payment_status, delivery_fee, subtotal, payment_reference, payment_metadata"
+      )
       .eq("id", parsed.data.orderId)
       .single();
     if (orderError || !order) {
@@ -58,9 +63,29 @@ export async function POST(request: Request) {
       );
     }
 
+    // A second tap on Pay — or a quick retry — reuses the link already minted
+    // for this order rather than creating a competing one. Two live links would
+    // also leave `payment_reference` naming only the newer reference; the
+    // verify and webhook routes can recover from that (orderIdFromTxRef), but
+    // not creating the duplicate is better than recovering from it.
+    const existingMeta = (order.payment_metadata ?? {}) as Record<string, unknown>;
+    const existingLink = typeof existingMeta.flutterwave_payment_link === "string" ? existingMeta.flutterwave_payment_link : null;
+    const linkCreatedAt = typeof existingMeta.link_created_at === "string" ? Date.parse(existingMeta.link_created_at) : NaN;
+    if (
+      existingLink &&
+      order.payment_reference &&
+      Number.isFinite(linkCreatedAt) &&
+      Date.now() - linkCreatedAt < LINK_REUSE_MS
+    ) {
+      return NextResponse.json({
+        success: true,
+        data: { authorization_url: existingLink, reference: order.payment_reference, reused: true },
+      });
+    }
+
     const { data: items, error: itemsError } = await supabase
       .from("order_items")
-      .select("shop_id, price, quantity")
+      .select("shop_id, price, quantity, item_type")
       .eq("order_id", order.id);
     if (itemsError) throw itemsError;
     if (!items?.length) {
@@ -68,6 +93,65 @@ export async function POST(request: Request) {
         { success: false, error: "Order has no items" },
         { status: 400 }
       );
+    }
+
+    // ── A package order: Green Pack Delight is the merchant ────────────────
+    // The whole charge settles to the main Flutterwave account — there is no
+    // vendor subaccount to split with. Totals were fixed server-side when the
+    // order was written (POST /api/orders), so they are taken from the row.
+    if (items.every((item) => item.item_type === "package")) {
+      const subtotal = Number(order.subtotal ?? 0);
+      const deliveryFee = Number(order.delivery_fee ?? 0);
+      const total = Number(order.total_amount);
+      if (!Number.isFinite(total) || total <= 0 || Math.abs(subtotal + deliveryFee - total) > 0.5) {
+        return NextResponse.json(
+          { success: false, error: "Order amount is invalid for payment" },
+          { status: 400 }
+        );
+      }
+
+      const reference = `gpf_${order.id.replace(/-/g, "")}_${Date.now()}`;
+      const payment = await flutterwaveCreatePaymentLink({
+        txRef: reference,
+        amount: total,
+        currency: "NGN",
+        redirectUrl: `${new URL(request.url).origin}/checkout`,
+        customer: {
+          email: parsed.data.email,
+          name: parsed.data.customerName,
+          phoneNumber: parsed.data.phoneNumber,
+        },
+        meta: {
+          order_id: order.id,
+          customer_id: order.customer_id,
+          seller: "green-pack-delight",
+          subtotal,
+          delivery_fee: deliveryFee,
+          total,
+        },
+      });
+
+      const { error: updateError } = await supabase
+        .from("orders")
+        .update({
+          payment_provider: "flutterwave",
+          payment_currency: "NGN",
+          payment_reference: reference,
+          payment_metadata: {
+            flutterwave_payment_link: payment.link,
+            link_created_at: new Date().toISOString(),
+            seller: "green-pack-delight",
+          },
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", order.id)
+        .eq("customer_id", user.id);
+      if (updateError) throw updateError;
+
+      return NextResponse.json({
+        success: true,
+        data: { authorization_url: payment.link, reference },
+      });
     }
 
     const shopIds = Array.from(new Set(items.map((item) => item.shop_id)));
@@ -205,6 +289,7 @@ export async function POST(request: Request) {
         payment_reference: reference,
         payment_metadata: {
           flutterwave_payment_link: payment.link,
+          link_created_at: new Date().toISOString(),
           flutterwave_subaccount_id: shop.flutterwave_subaccount_id,
           platform_and_delivery_fee: platformAndDeliveryFee,
         },

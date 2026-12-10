@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { geocodeAddress } from "@/lib/geocode";
 import { UpdateShopSchema } from "@/lib/shop-schema";
+import { isCategoryPublic } from "@/lib/catalog-visibility";
 
 export async function GET(
   _request: Request,
@@ -42,7 +43,8 @@ export async function GET(
       data = res.data ?? null;
     }
 
-    if (!data) {
+    // A shop in a hidden category reads exactly like one that does not exist.
+    if (!data || !(await isCategoryPublic(data.category_id as string | null))) {
       return NextResponse.json({ success: false, error: "Shop not found" }, { status: 404 });
     }
 

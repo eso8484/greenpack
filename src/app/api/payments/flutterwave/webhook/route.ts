@@ -5,6 +5,7 @@ import { flutterwaveVerifyTransaction } from "@/lib/flutterwave";
 import {
   fulfillFlutterwavePayment,
   markOrderCourierPaidIfSettled,
+  orderIdFromTxRef,
 } from "@/lib/payment-fulfillment";
 
 interface FlutterwaveWebhookEvent {
@@ -79,13 +80,26 @@ export async function POST(request: Request) {
     // changing an order's status.
     const transaction = await flutterwaveVerifyTransaction(chargeData.id);
     const admin = createAdminClient();
-    const { data: order, error: orderError } = await admin
+    let { data: order } = await admin
       .from("orders")
       .select("id, total_amount")
       .eq("payment_reference", chargeData.tx_ref)
       .eq("payment_provider", "flutterwave")
-      .single();
-    if (orderError || !order) {
+      .maybeSingle();
+    // Same recovery as the verify route: a payment made through an older link
+    // for this order still names the order in its tx_ref.
+    if (!order) {
+      const fromRef = orderIdFromTxRef(chargeData.tx_ref);
+      if (fromRef) {
+        ({ data: order } = await admin
+          .from("orders")
+          .select("id, total_amount")
+          .eq("id", fromRef)
+          .eq("payment_provider", "flutterwave")
+          .maybeSingle());
+      }
+    }
+    if (!order) {
       return NextResponse.json({ success: false, error: "Order not found" }, { status: 404 });
     }
     if (!isVerifiedPayment(transaction, chargeData.tx_ref, Number(order.total_amount))) {

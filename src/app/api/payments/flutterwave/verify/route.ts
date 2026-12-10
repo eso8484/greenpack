@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { flutterwaveVerifyTransaction } from "@/lib/flutterwave";
-import { fulfillFlutterwavePayment } from "@/lib/payment-fulfillment";
+import { fulfillFlutterwavePayment, orderIdFromTxRef } from "@/lib/payment-fulfillment";
 
 const VerifySchema = z.object({
   transactionId: z.union([z.string().min(1), z.number().int().positive()]),
@@ -52,13 +52,27 @@ export async function POST(request: Request) {
       .select("role")
       .eq("id", user.id)
       .single();
-    const { data: order, error: orderError } = await supabase
+    let { data: order } = await supabase
       .from("orders")
       .select("id, customer_id, status, payment_status, total_amount")
       .eq("payment_reference", parsed.data.reference)
       .eq("payment_provider", "flutterwave")
-      .single();
-    if (orderError || !order) {
+      .maybeSingle();
+    // Paid through an older link for the same order: the reference encodes the
+    // order id. Amount, currency and status are still checked below against
+    // Flutterwave itself before anything is marked paid.
+    if (!order) {
+      const fromRef = orderIdFromTxRef(parsed.data.reference);
+      if (fromRef) {
+        ({ data: order } = await supabase
+          .from("orders")
+          .select("id, customer_id, status, payment_status, total_amount")
+          .eq("id", fromRef)
+          .eq("payment_provider", "flutterwave")
+          .maybeSingle());
+      }
+    }
+    if (!order) {
       return NextResponse.json({ success: false, error: "Order not found" }, { status: 404 });
     }
     if (order.customer_id !== user.id && profile?.role !== "admin") {

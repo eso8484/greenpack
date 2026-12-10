@@ -1,154 +1,137 @@
+"use client";
+
 import Link from "next/link";
-import Image from "next/image";
 import { courierUrl, vendorUrl } from "@/lib/hosts";
+import { SUPPORT_EMAIL, WHATSAPP_DISPLAY, whatsappUrl } from "@/lib/constants";
+import { BrandLockup } from "@/components/brand/BrandLogo";
+import { useStorefrontMode } from "@/components/providers/StorefrontModeProvider";
+import ThemeSwitch from "./ThemeSwitch";
 
+interface FooterLink {
+  href: string;
+  label: string;
+  external?: boolean;
+}
+
+/**
+ * The footer keeps its old structure (brand, link columns, bottom bar) in the
+ * new palette. Every "Sell on GreenPack" / vendor link is gone while
+ * FOODSTUFF_ONLY is on (build prompt §13.5) and returns when it is off. The
+ * courier link stays: the courier portal is unchanged.
+ */
 export default function Footer() {
+  const { foodstuffOnly } = useStorefrontMode();
+
+  const columns: { title: string; links: FooterLink[] }[] = [
+    {
+      title: "Packages",
+      links: [
+        { href: "/packages/student", label: "Student" },
+        { href: "/packages/family", label: "Family" },
+        { href: "/packages/large-family", label: "Large Family" },
+        { href: "/packages#occasions", label: "Gifts for occasions" },
+      ],
+    },
+    {
+      title: "Help",
+      links: [
+        { href: "/help", label: "Help centre" },
+        { href: "/help?chat=1", label: "Contact support" },
+        { href: "/profile", label: "Track my order" },
+        { href: whatsappUrl("Hi Green Pack Delight, I have a question about a package."), label: "WhatsApp us", external: true },
+      ],
+    },
+    {
+      title: "Company",
+      links: [
+        ...(foodstuffOnly
+          ? []
+          : [
+              { href: "/browse", label: "Browse shops" },
+              { href: vendorUrl("/sell"), label: "Sell on GreenPack", external: true },
+            ]),
+        { href: courierUrl("/"), label: "Deliver with us", external: true },
+        { href: "/terms", label: "Terms of service" },
+        { href: "/privacy", label: "Privacy policy" },
+      ],
+    },
+  ];
+
   return (
-    <footer className="bg-white dark:bg-gray-900 border-t border-green-500/5 py-16 px-6">
-      <div className="max-w-7xl mx-auto grid md:grid-cols-4 gap-12">
-        {/* About - spans 2 cols */}
-        <div className="col-span-1 md:col-span-2">
-          <Link href="/" className="flex items-center gap-3 mb-6">
-            <Image
-              src="/logo.png"
-              alt="Green Pack Delight Logo"
-              width={32}
-              height={32}
-              className="rounded"
-              unoptimized
-            />
-            <span className="text-xl font-bold tracking-tight text-gray-900 dark:text-white">
-              Green Pack Delight
-            </span>
-          </Link>
-          <p className="text-gray-500 dark:text-gray-400 max-w-sm mb-8 leading-relaxed text-sm">
-            The premium platform for local service discovery in Lagos. We bridge
-            the gap between quality businesses and conscious customers.
-          </p>
-          {/* Social icons */}
-          <div className="flex gap-4">
-            <a
-              href="https://x.com/greenpackdeligh?s=21"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-10 h-10 rounded-full bg-gray-100 dark:bg-gray-800 flex items-center justify-center hover:bg-green-500 hover:text-white text-gray-500 transition-colors"
-              aria-label="Follow on X (formerly Twitter)"
-            >
-              <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
-                <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
-              </svg>
-            </a>
-            <a
-              href="https://www.instagram.com/greenpackdelight_laundry?igsh=MTI4dDd1aXpsb3UxOA%3D%3D&utm_source=qr"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="w-10 h-10 rounded-full bg-gray-100 dark:bg-gray-800 flex items-center justify-center hover:bg-green-500 hover:text-white text-gray-500 transition-colors"
-              aria-label="Follow on Instagram"
-            >
-              <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
-                <path d="M12 2.163c3.204 0 3.584.012 4.85.07 3.252.148 4.771 1.691 4.919 4.919.058 1.265.069 1.645.069 4.849 0 3.205-.012 3.584-.069 4.849-.149 3.225-1.664 4.771-4.919 4.919-1.266.058-1.644.07-4.85.07-3.204 0-3.584-.012-4.849-.07-3.26-.149-4.771-1.699-4.919-4.92-.058-1.265-.07-1.644-.07-4.849 0-3.204.013-3.583.07-4.849.149-3.227 1.664-4.771 4.919-4.919 1.266-.057 1.645-.069 4.849-.069zm0-2.163c-3.259 0-3.667.014-4.947.072-4.358.2-6.78 2.618-6.98 6.98-.059 1.281-.073 1.689-.073 4.948 0 3.259.014 3.668.072 4.948.2 4.358 2.618 6.78 6.98 6.98 1.281.058 1.689.072 4.948.072 3.259 0 3.668-.014 4.948-.072 4.354-.2 6.782-2.618 6.979-6.98.059-1.28.073-1.689.073-4.948 0-3.259-.014-3.667-.072-4.947-.196-4.354-2.617-6.78-6.979-6.98-1.281-.059-1.69-.073-4.949-.073zm0 5.838c-3.403 0-6.162 2.759-6.162 6.162s2.759 6.163 6.162 6.163 6.162-2.759 6.162-6.163c0-3.403-2.759-6.162-6.162-6.162zm0 10.162c-2.209 0-4-1.79-4-4 0-2.209 1.791-4 4-4s4 1.791 4 4c0 2.21-1.791 4-4 4zm6.406-11.845c-.796 0-1.441.645-1.441 1.44s.645 1.44 1.441 1.44c.795 0 1.439-.645 1.439-1.44s-.644-1.44-1.439-1.44z" />
-              </svg>
-            </a>
+    <footer className="relative bg-forest text-ivory">
+      <div aria-hidden className="h-px bg-gradient-to-r from-transparent via-gold to-transparent" />
+      <div className="mx-auto max-w-6xl px-4 pb-10 pt-14 md:px-6 md:pt-20">
+        <div className="grid gap-12 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
+          <div>
+            <Link href="/" aria-label="Green Pack Delight — home" className="inline-block">
+              <BrandLockup tone="plain" inverted />
+            </Link>
+            <p className="mt-6 max-w-xs text-sm leading-relaxed text-ivory/70">
+              Pure food, simply packed. Monthly foodstuff packages and gift boxes, packed by our own
+              team and delivered across Abuja.
+            </p>
+            <div className="mt-6 flex gap-3">
+              <a
+                href="https://x.com/greenpackdeligh?s=21"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Green Pack Delight on X"
+                className="grid h-11 w-11 place-items-center rounded-full ring-1 ring-ivory/20 transition-colors hover:bg-ivory/10 hover:ring-gold/60"
+              >
+                <svg className="h-4 w-4 fill-current" viewBox="0 0 24 24" aria-hidden>
+                  <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+                </svg>
+              </a>
+              <a
+                href="https://www.instagram.com/greenpackdelight_laundry?igsh=MTI4dDd1aXpsb3UxOA%3D%3D&utm_source=qr"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="Green Pack Delight on Instagram"
+                className="grid h-11 w-11 place-items-center rounded-full ring-1 ring-ivory/20 transition-colors hover:bg-ivory/10 hover:ring-gold/60"
+              >
+                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} aria-hidden>
+                  <rect x="3.5" y="3.5" width="17" height="17" rx="5" />
+                  <circle cx="12" cy="12" r="3.8" />
+                  <circle cx="17.3" cy="6.7" r="0.9" fill="currentColor" stroke="none" />
+                </svg>
+              </a>
+            </div>
           </div>
+
+          {columns.map((column) => (
+            <div key={column.title}>
+              <h2 className="text-[11px] font-semibold uppercase tracking-[0.22em] text-gold">{column.title}</h2>
+              <ul className="mt-5 space-y-1">
+                {column.links.map((link) => (
+                  <li key={link.label}>
+                    <Link
+                      href={link.href}
+                      target={link.external ? "_blank" : undefined}
+                      rel={link.external ? "noopener noreferrer" : undefined}
+                      className="inline-flex min-h-[36px] items-center text-sm text-ivory/75 transition-colors hover:text-ivory"
+                    >
+                      {link.label}
+                      {link.external && <span aria-hidden className="ml-1 text-ivory/40">↗</span>}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
         </div>
 
-        {/* Quick Links */}
-        <div>
-          <h3 className="font-bold text-gray-900 dark:text-white mb-6">
-            Quick Links
-          </h3>
-          <ul className="space-y-4 text-gray-500 dark:text-gray-400 text-sm">
-            <li>
-              <Link
-                href="/"
-                className="hover:text-green-600 dark:hover:text-green-400 transition-colors"
-              >
-                About Us
-              </Link>
-            </li>
-            <li>
-              <Link
-                href="/browse"
-                className="hover:text-green-600 dark:hover:text-green-400 transition-colors"
-              >
-                Verified Shops
-              </Link>
-            </li>
-            <li>
-              <Link
-                href={vendorUrl("/sell")}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hover:text-green-600 dark:hover:text-green-400 transition-colors"
-              >
-                Sell on GreenPack
-              </Link>
-            </li>
-            <li>
-              <Link
-                href={courierUrl("/")}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hover:text-green-600 dark:hover:text-green-400 transition-colors"
-              >
-                Become a Courier
-              </Link>
-            </li>
-          </ul>
-        </div>
-
-        {/* Support */}
-        <div>
-          <h3 className="font-bold text-gray-900 dark:text-white mb-6">
-            Support
-          </h3>
-          <ul className="space-y-4 text-gray-500 dark:text-gray-400 text-sm">
-            <li>
-              <Link
-                href="/help"
-                className="hover:text-green-600 dark:hover:text-green-400 transition-colors"
-              >
-                Help Center
-              </Link>
-            </li>
-            <li>
-              <Link
-                href="/help?chat=1"
-                className="hover:text-green-600 dark:hover:text-green-400 transition-colors"
-              >
-                Contact Support
-              </Link>
-            </li>
-            <li>
-              <Link
-                href="/privacy"
-                className="hover:text-green-600 dark:hover:text-green-400 transition-colors"
-              >
-                Privacy Policy
-              </Link>
-            </li>
-            <li>
-              <Link
-                href="/terms"
-                className="hover:text-green-600 dark:hover:text-green-400 transition-colors"
-              >
-                Terms of Service
-              </Link>
-            </li>
-          </ul>
-        </div>
-      </div>
-
-      {/* Bottom bar */}
-      <div className="max-w-7xl mx-auto mt-16 pt-8 border-t border-gray-100 dark:border-gray-800 flex flex-col md:flex-row items-center justify-between gap-4">
-        <p className="text-gray-400 dark:text-gray-500 text-xs text-center md:text-left">
-          © {new Date().getFullYear()} Green Pack Delight. All rights reserved.
-        </p>
-        <div className="flex gap-4 items-center text-gray-400 dark:text-gray-500 text-xs">
-          <span className="flex items-center gap-1">
-            <span className="material-symbols-outlined text-sm">language</span>{" "}
-            English (NGN)
-          </span>
+        <div className="mt-14 flex flex-col gap-5 border-t border-ivory/10 pt-8 text-xs text-ivory/55 md:flex-row md:items-center md:justify-between">
+          <div className="space-y-1.5">
+            <p>© {new Date().getFullYear()} Green Pack Delight. All rights reserved.</p>
+            <p>
+              Abuja, Nigeria · Prices in naira (₦) ·{" "}
+              <a href={`mailto:${SUPPORT_EMAIL}`} className="underline-offset-4 hover:text-ivory hover:underline">
+                {SUPPORT_EMAIL}
+              </a>{" "}
+              · {WHATSAPP_DISPLAY}
+            </p>
+          </div>
+          <ThemeSwitch tone="dark" />
         </div>
       </div>
     </footer>

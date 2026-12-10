@@ -1,15 +1,21 @@
 import { NextResponse } from "next/server";
 import type { Product, Service, Shop } from "@/types";
 import { dbGetShops } from "@/lib/db";
+import { isFoodstuffOnly } from "@/lib/storefront-mode";
+import { getPublicPackages } from "@/lib/packages";
+import { searchPackages } from "@/lib/package-search";
+import { toCardPackage, type CardPackage } from "@/lib/package-utils";
 
-type SearchResultType = "shop" | "service" | "product";
+type SearchResultType = "package" | "shop" | "service" | "product";
 
 interface SearchResult {
   id: string;
   type: SearchResultType;
   relevance: number;
   shopName?: string;
-  data: Shop | Service | Product;
+  /** Package results only: the items inside that matched the query. */
+  matchedItems?: string[];
+  data: Shop | Service | Product | CardPackage;
 }
 
 const SUPABASE_CONFIGURED =
@@ -70,8 +76,24 @@ export async function GET(request: Request) {
       return NextResponse.json({ success: true, data: [] });
     }
 
+    // Packages lead every search, and in Foodstuff-only mode they are the whole
+    // answer (build prompt §13.3) — hidden categories never reach a result.
+    const packageResults: SearchResult[] = searchPackages(await getPublicPackages(), query).map(
+      (hit) => ({
+        id: hit.pkg.id,
+        type: "package",
+        data: toCardPackage(hit.pkg),
+        relevance: hit.score + 100,
+        matchedItems: hit.matchedItems,
+      })
+    );
+    if (isFoodstuffOnly()) {
+      return NextResponse.json({ success: true, data: packageResults });
+    }
+
     const shops = await dbGetShops({ query, limit: 40 });
-    const results: SearchResult[] = shops
+    const results: SearchResult[] = [...packageResults];
+    const shopResults: SearchResult[] = shops
       .map((shop) => ({
         id: shop.id,
         type: "shop" as const,
@@ -86,6 +108,7 @@ export async function GET(request: Request) {
         ]),
       }))
       .filter((result) => result.relevance > 0);
+    results.push(...shopResults);
 
     if (!SUPABASE_CONFIGURED) {
       const [{ services }, { products }] = await Promise.all([

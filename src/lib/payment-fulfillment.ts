@@ -1,5 +1,24 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { buildDeliveryNodes } from "@/lib/delivery";
+import { deliveryHub } from "@/lib/delivery-hub";
+import { sendOrderPaidEmails } from "@/lib/order-emails";
+
+/**
+ * The order a Flutterwave `tx_ref` was minted for, or null.
+ *
+ * initialize builds every reference as `gpf_<order uuid without dashes>_<ms>`,
+ * so the order is recoverable from the reference itself. That matters when a
+ * customer pays through an *older* link for the same order (two taps on Pay a
+ * while apart): `orders.payment_reference` holds only the newest reference, and
+ * a lookup by reference alone would orphan a real payment. Callers still verify
+ * amount, currency and status against Flutterwave before trusting it.
+ */
+export function orderIdFromTxRef(txRef: string): string | null {
+  const match = /^gpf_([0-9a-f]{32})_\d+$/i.exec(txRef);
+  if (!match) return null;
+  const h = match[1].toLowerCase();
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
 
 interface FulfillFlutterwavePaymentParams {
   orderId: string;
@@ -90,6 +109,10 @@ export async function fulfillFlutterwavePayment(
     });
   }
 
+  // Only the request that flipped unpaid → paid reaches this line, so a
+  // repeated webhook or a second return visit never sends a second copy.
+  await sendOrderPaidEmails(order.id);
+
   return {
     orderId: order.id,
     orderStatus: nextOrderStatus,
@@ -152,6 +175,17 @@ async function createDeliveryIfNeeded({
       .single();
     if (shopError) throw shopError;
     shopRow = data;
+  } else if ((orderItems ?? []).some((item) => item.item_type === "package")) {
+    // A package order has no shop: the courier collects from Green Pack
+    // Delight's own packing hub (src/lib/delivery-hub.ts).
+    const hub = deliveryHub();
+    shopRow = {
+      name: hub.name,
+      lat: hub.lat,
+      lng: hub.lng,
+      location: { address: hub.address, city: "Abuja" },
+      contact: { phone: hub.phone },
+    };
   }
 
   const { customerNode, shopNode } = await buildDeliveryNodes(customerInfo, shopRow);

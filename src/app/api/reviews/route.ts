@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { shopIsPublic } from "@/lib/catalog-visibility";
 import { z } from "zod";
 
 const CreateReviewSchema = z.object({
@@ -18,6 +19,9 @@ export async function GET(request: Request) {
 
     if (!shopId) {
       return NextResponse.json({ success: false, error: "shopId required" }, { status: 400 });
+    }
+    if (!(await shopIsPublic(shopId))) {
+      return NextResponse.json({ success: true, data: [] });
     }
 
     const { data, error } = await supabase

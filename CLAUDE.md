@@ -1,7 +1,14 @@
 # GreenPack
 
 ## Overview
-GreenPack (brand: **Green Pack Delight**) is a Nigerian service and shop discovery platform. Vendors list businesses with video showcases, products, and services (laundry, barbershop, phone repair, fashion, food, etc.). Customers browse, discover, and connect with providers via phone, WhatsApp, or inquiry form. Couriers handle deliveries end-to-end.
+**Current release: Green Pack Delight — Simple Luxury Packages.** The site runs in
+**Foodstuff-only mode** (`FOODSTUFF_ONLY`, default on): Green Pack Delight is the only seller and sells
+its own food **packages** — Student (Single / Student), Family, Large Family, and one gift package per
+occasion — delivered across Abuja. The marketplace below is **hidden, not deleted**; it returns when the
+switch is turned off. Read **Foodstuff-only mode & packages** before touching the storefront.
+
+GreenPack (brand: **Green Pack Delight**) is also a Nigerian service and shop discovery platform (the
+marketplace). Vendors list businesses with video showcases, products, and services (laundry, barbershop, phone repair, fashion, food, etc.). Customers browse, discover, and connect with providers via phone, WhatsApp, or inquiry form. Couriers handle deliveries end-to-end.
 
 **Backend**: Supabase (PostgreSQL + Auth + RLS). Falls back to mock TypeScript data when `NEXT_PUBLIC_SUPABASE_URL` is not configured.
 
@@ -141,7 +148,9 @@ supabase/
   └── 020_shop_image_generations.sql               # AI shop-image usage ledger — the per-vendor daily cap
   └── 021_shop_images_complete.sql                 # shops.images_complete generated column — the display rule in SQL
   └── 022_shop_image_outreach.sql                  # image-outreach send ledger — server-written, RLS with no policies
-  └── 023_foodstuff_orders.sql                     # foodstuff_baskets & foodstuff_orders tables + RLS policies
+  └── 023_foodstuff_orders.sql                     # foodstuff_baskets & foodstuff_orders tables + RLS policies (NOT applied in prod)
+  └── 024_categories_visibility.sql                # categories.is_visible (Foodstuff on, 45 off) + admin_audit_log (applied in prod)
+  └── 025_packages.sql                             # packages/options/items + seed, admin_upsert_package(), order-line columns, idempotency key (applied in prod)
 ```
 
 `src/lib/vendor-identity.ts` — the one home for the split vendor/customer identity rule (see
@@ -151,7 +160,7 @@ supabase/
 
 | Route | Type | Auth | Description |
 |-------|------|------|-------------|
-| `/` | Server | — | Homepage — hero, then shops (trending, featured, discovery). **No category grid in the body**: the only category affordance is a collapsed `absolute` **top-left** rail (`CategoryRail`), whose subcategory panels expand rightward on hover. It sits over the hero and scrolls away with it — it must never hang over a section below |
+| `/` | Server | — | **Foodstuff-only mode:** package hero, core row, Occasional row, trust strip — nothing else. **Marketplace mode:** homepage — hero, then shops (trending, featured, discovery). **No category grid in the body**: the only category affordance is a collapsed `absolute` **top-left** rail (`CategoryRail`), whose subcategory panels expand rightward on hover. It sits over the hero and scrolls away with it — it must never hang over a section below |
 | `/browse` | Server | — | Browse shops — supports `?category=X&q=Y&sort=Z&verified=true` |
 | `/shop/[shopId]` | Server | — | Shop detail — video, services, products, reviews, contact info |
 | `/search` | Server | — | Search results page |
@@ -177,7 +186,13 @@ supabase/
 | `/admin/couriers` | Client | ✅ admin | Courier applications queue — approve flips the applicant's `profiles.role` to `courier` |
 | `/admin/outreach` | Client | ✅ admin | Image outreach — email the owners of shops that are missing images, one at a time or in bulk |
 | `/admin/foodstuff` | Client | ✅ admin | Foodstuff market runs queue — active Abuja orders, paper receipt audits, and price reconciliations |
-| `/foodstuff` | Client | — | GreenPack Fresh — Abuja market foodstuff ordering (ready-made baskets or custom shopping list, live transparent fee calculator) |
+| `/packages` | Server | — | The store: header band, the three core cards (fixed order), the Occasional row, the trust strip |
+| `/packages/[slug]` | Server | — | One package: size selector, What's inside, notes, gift note, Add to cart. Hidden/unknown → real 404 |
+| `/admin/orders` | Client | ✅ admin | Staff order queue — package, size and gift note per line; status moves; links to the packing slip |
+| `/admin/orders/[id]` | Client | ✅ admin | Printable packing slip with the per-size contents as a tick-list |
+| `/admin/packages` | Client | ✅ admin | List / add / edit / hide packages; `/admin/packages/[id]` (or `new`) is the editor |
+| `/admin/categories` | Client | ✅ admin | One visibility switch per category, audit-logged |
+| `/foodstuff` | Client | — | **Closed in Foodstuff-only mode** (308 → `/packages`). Legacy market-run ordering; its tables were never migrated in prod |
 | `/foodstuff/order/[orderId]` | Client | — | Foodstuff order live tracking & paper receipt verification view |
 | `/terms` | Server | — | Terms of service |
 | `/privacy` | Server | — | Privacy policy |
@@ -190,6 +205,94 @@ addition: both match by prefix, so `/admin/couriers`, `/admin/vendors`, `/admin/
 `/admin/support` are covered by the one entry.
 
 ## Architecture Patterns
+
+### Foodstuff-only mode & packages (the launch configuration)
+Source brief: "Green Pack Delight: Simple Luxury Packages — Developer Build Prompt". Rule from it:
+**if a feature is not in its sections 3–9 (plus §13), it is not in this release** — no tiers, no Royal
+Reserve, no hamper builder, no subscriptions, no loyalty, no Soup.
+
+**The switch.** `isFoodstuffOnly()` in `src/lib/storefront-mode.ts` reads `FOODSTUFF_ONLY`
+(server-only, default **on**, parses toward on — only `false/0/off/no` turn it off). The root layout
+reads it once and passes it through `AppChrome` → `StorefrontModeProvider`; client code calls
+`useStorefrontMode()`, **never `process.env`**. While on:
+
+| Where | Behaviour |
+|---|---|
+| `src/middleware.ts` (before the Supabase client is created) | `/browse`, `/shop/*`, `/sell`, `/vendor/*`, `/seller/*`, `/foodstuff` → **308** to `/packages` with `Cache-Control: no-store` (so the permanent redirect stays reversible for returning visitors) and `X-Robots-Tag: noindex`. `/foodstuff/order/*` stays open (past orders). `/login?mode=vendor` and `/signup?role=vendor` → 307 with the param stripped. The vendor host redirects everything to `siteUrl("/packages")` (its `/api` answers 403). `/api/seller/*`, `/api/vendor/*` and non-GET `/api/shops|products|services*` → 403 JSON. Courier and admin hosts: untouched |
+| Auth routes | `email-otp/start`, `email-otp/complete`, `reset/request`, `verify/send-email` (role=vendor) refuse the vendor lane with `VENDOR_PORTAL_CLOSED_MESSAGE`; the OAuth callback sends a vendor lane to `/login?error=vendor_closed` |
+| Homepage / header / footer / help | Package hero + core row + Occasional row + trust strip only; nav is Home, Packages, Help, Cart, Account; no vendor links; package FAQs (`src/lib/data/faqs.ts`; the marketplace set is kept in `faqs-marketplace.ts`) |
+| Search | `/api/search/suggest`, `/api/search`, `/search` return **packages only** (`src/lib/package-search.ts`, matched on name, occasion and every item inside) |
+
+The marketplace code is kept and lazy-loaded (`next/dynamic`) where it shares a route
+(`MarketplaceHome`, `MarketplaceSearchResults`, `MarketplaceWishlist`) so its client code and mock data
+never ship on the food store's pages.
+
+**Category visibility** (`src/lib/catalog-visibility.ts`, table `categories` from migration 024). The
+taxonomy still renders from `src/lib/data/categories.ts`; the table only owns `is_visible`. Applied only
+while the switch is on (`null` = unrestricted when off). Two load-bearing properties: it **fails
+closed** (unreadable table → "Foodstuff only"), and answers are cached **30 s per instance** (the admin
+toggle clears its own instance) — the brief's "within one minute". Packages are public iff the
+`foodstuff` row is visible. Public shop reads (`/api/shops`, `/api/shops/[id]` + products/services,
+`/api/reviews`, the cart sweep, POST `/api/orders` marketplace lines) all apply it.
+
+**Packages** (migration 025, types in `src/types/packages.ts`). `packages` → `package_options` (the size;
+`price_ngn` **NULL = not priced**: shown as "Price coming soon", refused by the cart and the order API)
+→ `package_items` (one row per line per option, `group_label` heading; a size with no row for an item
+doesn't include it — the brief's "None"). `category` on a package is its *kind*
+(student/family/large_family/occasional/soup), not the marketplace category. Soup is seeded
+`is_active = false` (hidden, not deleted). **The seed prices nothing — the brief says never invent
+prices; the owner sets them in `/admin/packages`.**
+
+Dual path, one catalogue: `src/lib/data/packages.ts` (fixed UUIDs) is both the mock path and the source
+the SQL seed was generated from. `src/lib/packages.ts` reads through `createPublicClient()` (anon,
+cookie-less — RLS decides) memoized per request with React `cache()`; a failed DB read falls back to the
+seed, which is safe **because the seed is unpriced**. `resolvePurchasableOptions()` is the only source of
+prices; with `requireDatabase` it refuses rather than trusting the fallback (cart endpoints and orders
+use it — otherwise a DB outage would "un-price" and the cart sweep would empty carts).
+
+**Cart → order → payment.** The cart is browser-side; `POST /api/cart/items` is the server gate that
+returns the canonical line (`pkg:<packageId>:<optionId>`), `POST /api/cart/validate` sweeps a restored
+cart on load and on sign-in and reports removals. `POST /api/orders` takes package lines as
+`{item_type:"package", package_id, package_option_id, quantity, gift_note}` only — name, size label and
+price come from the DB; delivery is **computed server-side** from the hub (`src/lib/delivery-hub.ts`,
+`GPD_HUB_*`, same ₦2,000 + ₦500/km capped ₦5,000 formula, refused beyond 60 km = outside FCT);
+packages cannot be mixed with marketplace lines. `idempotency_key` (unique per customer, migration 025)
+makes a double tap return the same order, even when requests race. Package orders pay the **main**
+Flutterwave account (no subaccount split; `platform_fee = subtotal`, `vendor_payout = 0`), initialize
+reuses a link minted in the last 30 min, and verify/webhook recover the order from the `tx_ref`
+(`orderIdFromTxRef`) if a customer pays through an older link. Delivery legs pick up from the hub.
+`sendOrderPaidEmails()` (customer confirmation + staff packing notice to `ORDERS_NOTIFY_EMAIL`) runs
+**only** in the request that flipped unpaid → paid, so repeated webhooks never resend.
+
+**Admin.** `admin_upsert_package(p_package, p_options, p_items)` saves a package, its sizes and its full
+item list **atomically**; EXECUTE is revoked from anon/authenticated (service role only). Every admin
+catalogue, order-status and category change is written to `admin_audit_log` via `writeAudit()`
+(`src/lib/admin-auth.ts`). AdminShell hides the vendor tools (Elite, Outreach, Market runs) in
+Foodstuff-only mode.
+
+**Design system.** Tokens in `tailwind.config.ts`: `forest` (#0F3D2E), `gold` (#C9A24B), `ivory`
+(#FAF6EC), `ink`; `font-display` = Playfair Display (headings only — prices stay in Inter, Playfair has
+no ₦). Gold is **decoration only** on ivory (2.2:1) — use `gold-700` for gold text on light grounds.
+Shared class strings in `src/components/packages/styles.ts` (44px+ controls). Package pictures are the
+owner's photo when `image_url` is set, otherwise the isometric SVG in `PackageArt.tsx`. Storefront icons
+are inline SVG (`components/packages/icons.tsx`).
+
+**Performance rules** (brief §9: under 3 s on a typical mobile connection):
+- `public/fonts/material-symbols-outlined.woff2` is a **25 KB subset** of the 4 MB icon font, not
+  preloaded. **After adding any new Material Symbols icon name, run `python3 scripts/subset-icon-font.py`**
+  or the icon renders as its text name.
+- Header/footer use `public/brand/gpd-mark-128.png` (7 KB), not the 312 KB `logo.png` (kept for emails/OG).
+- `SupportWidget` is loaded with `next/dynamic` (`ssr:false`).
+- There is **no root `loading.tsx`** on purpose: with one, the shell streams before `notFound()` runs and
+  hidden packages answer 200 instead of 404.
+
+**Deploy order.** Migrations 024 and 025 must be applied before this code serves real orders. Without
+them the site still renders (fallbacks: Foodstuff-only visibility, unpriced seed catalogue), but nothing
+can be bought and the admin screens report the missing migration. Both are re-runnable and were tested
+on a fresh Supabase stack on top of 001–023. **Both are applied to production
+(`cruujajrrcmuyabuoudr`) as of 2026-12-10**, recorded in `supabase_migrations.schema_migrations`
+as `20261210034833` and `20261210034834`.
+
 
 ### Middleware & Auth
 `src/middleware.ts` handles all route protection using Supabase SSR:
@@ -1061,6 +1164,13 @@ NEXT_PUBLIC_SITE_URL=              # Customer-site origin (optional; hosts.ts de
 NEXT_PUBLIC_VENDOR_URL=            # Vendor-center origin (optional; defaults to vendor.greenpackdelight.com)
 NEXT_PUBLIC_COURIER_URL=           # Courier-hub origin (optional; defaults to courier.greenpackdelight.com)
 NEXT_PUBLIC_ADMIN_URL=             # Admin-console origin (optional; defaults to admin.greenpackdelight.com)
+FOODSTUFF_ONLY=                    # Storefront mode — server-only. Unset/true = single-seller food store
+                                   # (marketplace hidden). "false" restores the marketplace. See
+                                   # **Foodstuff-only mode & packages**.
+GPD_HUB_LAT= / GPD_HUB_LNG=        # Packing hub coordinates — package delivery is priced from here.
+                                   # Defaults to central Abuja (CBD) as a placeholder; set the real hub.
+GPD_HUB_ADDRESS= / GPD_HUB_PHONE=  # Shown to couriers as the pickup point (defaults: generic + WhatsApp no.)
+ORDERS_NOTIFY_EMAIL=               # Where the staff packing notice goes on each paid order (default: support@)
 ADMIN_GATE_SECRET=                 # The admin console's door key — server-only, NEVER prefix with
                                    # NEXT_PUBLIC_ (that inlines it into the client bundle). Unset, the
                                    # console serves 404s and nothing else: it fails CLOSED, deliberately
@@ -1097,6 +1207,14 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `supabase/migrations/019_backfill_shop_category_ids.sql` | slug→id repair for seeded `category_id` (no-op against production) |
 | `supabase/migrations/020_shop_image_generations.sql` | AI shop-image usage ledger — owner `SELECT` only; the daily cap's numerator |
 | `supabase/migrations/021_shop_images_complete.sql` | `shops.images_complete` generated column — the display rule's SQL half. **Apply before shipping** |
+| `supabase/migrations/024_categories_visibility.sql` | `categories.is_visible` (Foodstuff on, 45 off) + `admin_audit_log`. **Apply before deploying** |
+| `supabase/migrations/025_packages.sql` | Packages, sizes, items + unpriced seed; `admin_upsert_package()`; order-line package columns; `orders.idempotency_key`; Soup hidden. **Apply before deploying** |
+| `src/lib/storefront-mode.ts` | `isFoodstuffOnly()`, `SELLER_NAME`, the vendor-closed message |
+| `src/lib/catalog-visibility.ts` | The category visibility rule (fails closed, 30 s cache) |
+| `src/lib/packages.ts` / `src/lib/package-utils.ts` | Server package reads + purchase checks / client-safe helpers (pricing, grouping, cart lines) |
+| `src/lib/delivery-hub.ts` | Hub origin + server-side package delivery quote (Abuja radius) |
+| `src/lib/order-emails.ts` | Paid-order emails (customer + staff), sent once |
+| `src/components/packages/` | Storefront: cards, detail, art, sections, icons, styles |
 | `supabase/migrations/022_shop_image_outreach.sql` | Image-outreach send ledger — RLS enabled with no policies; one row per email actually sent. **Apply before deploying `/admin/outreach`** |
 
 ## Goals Folder Workflow

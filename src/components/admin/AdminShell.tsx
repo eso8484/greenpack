@@ -43,13 +43,22 @@ import { useAuth } from "@/hooks/useAuth";
  * The file split (this + `src/app/admin/layout.tsx`) is forced: a `"use client"`
  * module cannot export `metadata`, and this one needs `usePathname()`.
  */
-const NAV = [
+// The single-seller store's screens come first. The vendor tools — Elite
+// applications, image outreach, the market-run queue — only matter while the
+// marketplace is open, so they leave the nav in Foodstuff-only mode (their
+// pages still exist and still work for an admin who types the address).
+const STORE_NAV = [
   { href: "/admin", label: "Admin" },
-  { href: "/admin/foodstuff", label: "Foodstuff" },
-  { href: "/admin/vendors", label: "Elite" },
+  { href: "/admin/orders", label: "Orders" },
+  { href: "/admin/packages", label: "Packages" },
+  { href: "/admin/categories", label: "Categories" },
   { href: "/admin/couriers", label: "Couriers" },
-  { href: "/admin/outreach", label: "Outreach" },
   { href: "/admin/support", label: "Support" },
+];
+const MARKETPLACE_NAV = [
+  { href: "/admin/foodstuff", label: "Market runs" },
+  { href: "/admin/vendors", label: "Elite" },
+  { href: "/admin/outreach", label: "Outreach" },
 ];
 
 /** Is `href` the current page? `/admin` is a prefix of the other four, so it is
@@ -60,8 +69,16 @@ function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export default function AdminShell({ children }: { children: React.ReactNode }) {
+export default function AdminShell({
+  children,
+  foodstuffOnly = true,
+}: {
+  children: React.ReactNode;
+  /** FOODSTUFF_ONLY, read on the server in src/app/admin/layout.tsx. */
+  foodstuffOnly?: boolean;
+}) {
   const pathname = usePathname() ?? "";
+  const NAV = foodstuffOnly ? STORE_NAV : [...STORE_NAV, ...MARKETPLACE_NAV];
   const router = useRouter();
   const { signOut } = useAuth();
 
@@ -79,8 +96,8 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
   };
 
   return (
-    <div className="min-h-screen bg-[#f6f8f7] dark:bg-gray-900">
-      <header className="sticky top-0 z-40 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 shadow-sm">
+    <div className="min-h-screen bg-[#f6f8f7] dark:bg-gray-900 print:bg-white">
+      <header className="sticky top-0 z-40 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 shadow-sm print:hidden">
         <div className="flex items-center justify-between h-16 px-4 lg:px-8">
           <div className="flex items-center gap-4">
             {/* Points at `/admin`, not `/` — there is no `/` on this host. */}
@@ -93,8 +110,8 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
                 className="rounded-full"
                 unoptimized
               />
-              <span className="text-lg font-bold text-gray-900 dark:text-white">
-                Green<span className="text-green-500">Pack</span>
+              <span className="font-display text-lg font-semibold text-forest dark:text-white">
+                Green Pack Delight
               </span>
             </Link>
             <span className="hidden sm:inline-block text-xs font-medium text-green-600 bg-green-50 dark:bg-green-900/30 dark:text-green-400 px-2.5 py-1 rounded-full">

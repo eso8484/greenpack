@@ -16,6 +16,7 @@ interface SearchSuggestionsProps {
 }
 
 const typeIcons: Record<Suggestion["type"], string> = {
+  package: "inventory_2",
   shop: "storefront",
   service: "design_services",
   product: "shopping_bag",
@@ -23,6 +24,7 @@ const typeIcons: Record<Suggestion["type"], string> = {
 };
 
 const typeLabels: Record<Suggestion["type"], string> = {
+  package: "Package",
   shop: "Shop",
   service: "Service",
   product: "Product",

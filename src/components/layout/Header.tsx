@@ -1,325 +1,254 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
 import MobileNav from "./MobileNav";
-import SearchBar from "./SearchBar";
-import ThemeToggle from "@/components/ui/ThemeToggle";
+import SearchDialog from "./SearchDialog";
+import { BrandLockup } from "@/components/brand/BrandLogo";
 import { useCart } from "@/hooks/useCart";
-import { useWishlist } from "@/hooks/useWishlist";
 import { useAuth } from "@/hooks/useAuth";
+import { useStorefrontMode } from "@/components/providers/StorefrontModeProvider";
 import { courierUrl, vendorUrl } from "@/lib/hosts";
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { displayNameOf, isActivePath, navItems } from "./nav";
+import { IconBag, IconMenu, IconSearch, IconUser } from "@/components/packages/icons";
 
 export default function Header() {
   const router = useRouter();
-  const { itemCount } = useCart();
-  const { wishlistCount } = useWishlist();
+  const pathname = usePathname() || "/";
+  const { itemCount, hydrated } = useCart();
   const { user, profile, signOut } = useAuth();
+  const { foodstuffOnly } = useStorefrontMode();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
-  const displayName =
-    profile?.full_name ||
-    (typeof user?.user_metadata?.full_name === "string"
-      ? user.user_metadata.full_name
-      : null) ||
-    user?.email ||
-    "User";
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const items = navItems(foodstuffOnly);
+  const name = displayNameOf(profile, user);
+  const firstName = name.split(/[\s@]/)[0];
+
+  // "/" opens search from anywhere that isn't a text field.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target?.tagName ?? "");
+      if (e.key === "/" && !typing && !e.metaKey && !e.ctrlKey) {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Close the account menu on outside click / Escape.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointer = (e: MouseEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMenuOpen(false);
+    document.addEventListener("mousedown", onPointer);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
 
   const handleLogout = async () => {
     const { error } = await signOut();
-    setProfileMenuOpen(false);
-    if (error) {
-      console.error("Logout failed:", error);
-    }
-    // Always land on /login after signing out so re-entry requires explicit
-    // credentials — matches the security expectation that logout fully ends
-    // the session and never silently re-auths the user.
+    setMenuOpen(false);
+    if (error) console.error("Logout failed:", error);
+    // Land on /login so re-entry needs explicit credentials — logging out must
+    // never silently re-authenticate.
     router.replace("/login");
     router.refresh();
   };
 
+  const count = hydrated ? itemCount : 0;
+
   return (
     <>
-      <header className="sticky top-0 z-50 w-full bg-white/80 dark:bg-[#122017]/80 backdrop-blur-md border-b border-green-500/10">
-        <div className="max-w-7xl mx-auto px-6">
-          <div className="flex items-center justify-between h-20 gap-4">
-            {/* Logo */}
-            <Link href="/" className="flex items-center gap-3 shrink-0">
-              <Image
-                src="/logo.png"
-                alt="Green Pack Delight Logo"
-                width={28}
-                height={28}
-                className="rounded"
-                unoptimized
-              />
-              <span className="text-xl font-bold tracking-tight text-gray-900 dark:text-white">
-                Green Pack Delight
-              </span>
+      <header className="sticky top-0 z-50 border-b border-forest/[0.07] bg-ivory/85 backdrop-blur-xl dark:border-white/[0.06] dark:bg-forest-950/85">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 md:h-20 md:px-6">
+          <Link href="/" aria-label="Green Pack Delight — home" className="shrink-0 rounded-full">
+            <span className="hidden sm:inline-flex">
+              <BrandLockup />
+            </span>
+            <span className="inline-flex sm:hidden">
+              <BrandLockup compact />
+            </span>
+          </Link>
+
+          <nav aria-label="Main" className="hidden items-center gap-1 md:flex">
+            {items.map((item) => {
+              const active = !item.external && isActivePath(pathname, item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  target={item.external ? "_blank" : undefined}
+                  rel={item.external ? "noopener noreferrer" : undefined}
+                  aria-current={active ? "page" : undefined}
+                  className={`relative px-3.5 py-2 text-sm font-medium transition-colors lg:px-4 ${
+                    active
+                      ? "text-forest dark:text-ivory"
+                      : "text-ink-muted hover:text-forest dark:text-ivory/65 dark:hover:text-ivory"
+                  }`}
+                >
+                  {item.label}
+                  {item.external && <span aria-hidden> ↗</span>}
+                  {active && (
+                    <span
+                      aria-hidden
+                      className="absolute inset-x-3.5 -bottom-[1px] h-px bg-gold lg:inset-x-4"
+                    />
+                  )}
+                </Link>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-1 sm:gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search packages"
+              title="Search ( / )"
+              className="grid h-11 w-11 place-items-center rounded-full text-forest transition-colors hover:bg-forest/[0.06] dark:text-ivory dark:hover:bg-white/[0.06]"
+            >
+              <IconSearch className="h-[21px] w-[21px]" />
+            </button>
+
+            <Link
+              href="/cart"
+              aria-label={count > 0 ? `Cart, ${count} ${count === 1 ? "item" : "items"}` : "Cart"}
+              className="relative inline-flex h-11 items-center gap-2 rounded-full px-3 text-forest transition-colors hover:bg-forest/[0.06] dark:text-ivory dark:hover:bg-white/[0.06]"
+            >
+              <IconBag className="h-[21px] w-[21px]" />
+              <span className="hidden text-sm font-medium lg:inline">Cart</span>
+              {count > 0 && (
+                <span
+                  key={count}
+                  className="absolute right-1 top-1 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-forest px-1 text-[10px] font-bold tabular-nums text-ivory ring-2 ring-ivory animate-rise dark:bg-ivory dark:text-forest-950 dark:ring-forest-950 lg:static lg:ring-0"
+                >
+                  {count > 99 ? "99+" : count}
+                </span>
+              )}
             </Link>
 
-            {/* Desktop Nav & Search */}
-            <div className="hidden md:flex items-center gap-6 flex-1 max-w-2xl">
-              <nav className="flex items-center gap-6">
-                <Link
-                  href="/"
-                  className="text-sm font-semibold text-gray-700 dark:text-gray-300 hover:text-green-600 dark:hover:text-green-400 transition-colors whitespace-nowrap"
-                >
-                  Home
-                </Link>
-                <Link
-                  href="/browse"
-                  className="text-sm font-semibold text-gray-700 dark:text-gray-300 hover:text-green-600 dark:hover:text-green-400 transition-colors whitespace-nowrap"
-                >
-                  Browse
-                </Link>
-                <Link
-                  href="/foodstuff"
-                  className="flex items-center gap-1.5 text-sm font-semibold text-green-700 dark:text-green-400 hover:text-green-800 dark:hover:text-green-300 transition-colors whitespace-nowrap"
-                >
-                  <span>🥬</span>
-                  Fresh Foodstuff
-                </Link>
-                <Link
-                  href="/help"
-                  className="flex items-center gap-1.5 text-sm font-semibold text-gray-700 dark:text-gray-300 hover:text-green-600 dark:hover:text-green-400 transition-colors whitespace-nowrap"
-                >
-                  <svg
-                    className="w-4 h-4"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                    />
-                  </svg>
-                  Help
-                </Link>
-                <Link
-                  href={vendorUrl("/sell")}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-sm font-semibold text-gray-700 dark:text-gray-300 hover:text-green-600 dark:hover:text-green-400 transition-colors whitespace-nowrap"
-                >
-                  Become a Vendor ↗
-                </Link>
-                {profile?.role === "courier" || profile?.role === "admin" ? (
-                  <Link
-                    href={courierUrl("/dashboard")}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-sm font-semibold text-gray-700 dark:text-gray-300 hover:text-green-600 dark:hover:text-green-400 transition-colors whitespace-nowrap"
-                  >
-                    Courier Hub ↗
-                  </Link>
-                ) : (
-                  <Link
-                    href={courierUrl("/")}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-sm font-semibold text-gray-700 dark:text-gray-300 hover:text-green-600 dark:hover:text-green-400 transition-colors whitespace-nowrap"
-                  >
-                    Become a Courier ↗
-                  </Link>
-                )}
-              </nav>
-              <SearchBar className="flex-1" placeholder="Search shops, services, products..." />
-            </div>
-
-            {/* Actions */}
-            <div className="flex items-center gap-3">
-              {/* Theme toggle */}
-              <ThemeToggle />
-
-              {/* Wishlist */}
-              <Link
-                href="/wishlist"
-                className="relative p-2 text-gray-600 dark:text-gray-300 hover:text-green-600 dark:hover:text-green-400 transition-colors"
-              >
-                <svg
-                  className="w-6 h-6"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z"
-                  />
-                </svg>
-                {wishlistCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 w-5 h-5 bg-red-500 text-white text-xs font-bold rounded-full flex items-center justify-center">
-                    {wishlistCount}
-                  </span>
-                )}
-              </Link>
-
-              {/* Cart */}
-              <Link
-                href="/cart"
-                className="relative p-2 text-gray-600 dark:text-gray-300 hover:text-green-600 dark:hover:text-green-400 transition-colors"
-              >
-                <svg
-                  className="w-6 h-6"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 100 4 2 2 0 000-4z"
-                  />
-                </svg>
-                {itemCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 w-5 h-5 bg-green-500 text-white text-xs font-bold rounded-full flex items-center justify-center">
-                    {itemCount}
-                  </span>
-                )}
-              </Link>
-
-              {/* Auth Section */}
+            {/* Account (desktop) */}
+            <div className="relative hidden md:block" ref={menuRef}>
               {user ? (
-                <div className="relative hidden md:block">
+                <>
                   <button
-                    onClick={() => setProfileMenuOpen(!profileMenuOpen)}
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg hover:bg-gray-100 dark:hover:bg-white/5 transition-all"
+                    type="button"
+                    onClick={() => setMenuOpen((v) => !v)}
+                    aria-expanded={menuOpen}
+                    aria-haspopup="menu"
+                    className="inline-flex h-11 items-center gap-2 rounded-full pl-1.5 pr-3.5 text-sm font-medium text-forest transition-colors hover:bg-forest/[0.06] dark:text-ivory dark:hover:bg-white/[0.06]"
                   >
-                    <div className="w-8 h-8 rounded-full bg-green-500 flex items-center justify-center text-white font-bold text-sm">
-                      {displayName.charAt(0).toUpperCase()}
-                    </div>
-                    <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">
-                      {displayName}
+                    <span className="grid h-8 w-8 place-items-center rounded-full bg-forest font-display text-sm text-ivory ring-1 ring-gold/50 dark:bg-ivory dark:text-forest-950">
+                      {firstName.charAt(0).toUpperCase()}
                     </span>
-                    <svg
-                      className={`w-4 h-4 text-gray-600 dark:text-gray-400 transition-transform ${
-                        profileMenuOpen ? "rotate-180" : ""
-                      }`}
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth={2}
-                        d="M19 9l-7 7-7-7"
-                      />
-                    </svg>
+                    <span className="max-w-[8rem] truncate">{firstName}</span>
                   </button>
-                  {profileMenuOpen && (
-                    <div className="absolute right-0 mt-2 w-56 bg-white dark:bg-gray-800 rounded-lg shadow-xl border border-gray-200 dark:border-gray-700 py-2 z-50">
-                      <Link
-                        href="/profile"
-                        className="block px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-                        onClick={() => setProfileMenuOpen(false)}
-                      >
-                        <div className="flex items-center gap-2">
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                          </svg>
-                          Profile
-                        </div>
-                      </Link>
-                      {profile?.role === "vendor" && (
+                  {menuOpen && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 mt-2 w-60 overflow-hidden rounded-xl bg-ivory-50 py-2 shadow-lift ring-1 ring-forest/10 animate-fade dark:bg-forest-900 dark:ring-white/10"
+                    >
+                      <p className="truncate px-4 pb-2 pt-1 text-xs text-ink-muted dark:text-ivory/60">
+                        Signed in as <span className="font-medium text-forest dark:text-ivory">{name}</span>
+                      </p>
+                      <div className="mx-4 mb-1 h-px bg-forest/10 dark:bg-white/10" />
+                      {[
+                        { href: "/profile", label: "My orders & account" },
+                        { href: "/wishlist", label: "Saved packages" },
+                        { href: "/help", label: "Help centre" },
+                      ].map((link) => (
                         <Link
+                          key={link.href}
+                          href={link.href}
+                          role="menuitem"
+                          onClick={() => setMenuOpen(false)}
+                          className="block px-4 py-2.5 text-sm text-ink-soft hover:bg-forest/[0.05] dark:text-ivory/85 dark:hover:bg-white/[0.05]"
+                        >
+                          {link.label}
+                        </Link>
+                      ))}
+                      {(profile?.role === "courier" || profile?.role === "admin") && (
+                        <a
+                          href={courierUrl("/dashboard")}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          role="menuitem"
+                          className="block px-4 py-2.5 text-sm text-ink-soft hover:bg-forest/[0.05] dark:text-ivory/85 dark:hover:bg-white/[0.05]"
+                        >
+                          Courier hub ↗
+                        </a>
+                      )}
+                      {!foodstuffOnly && profile?.role === "vendor" && (
+                        <a
                           href={vendorUrl("/dashboard")}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="block px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-                          onClick={() => setProfileMenuOpen(false)}
+                          role="menuitem"
+                          className="block px-4 py-2.5 text-sm text-ink-soft hover:bg-forest/[0.05] dark:text-ivory/85 dark:hover:bg-white/[0.05]"
                         >
-                          <div className="flex items-center gap-2">
-                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                            </svg>
-                            Seller Dashboard ↗
-                          </div>
-                        </Link>
+                          Seller dashboard ↗
+                        </a>
                       )}
-                      {profile?.role === "courier" && (
-                        <Link
-                          href="/courier/dashboard"
-                          className="block px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
-                          onClick={() => setProfileMenuOpen(false)}
-                        >
-                          <div className="flex items-center gap-2">
-                            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10a1 1 0 001 1h1m8-1a1 1 0 01-1 1H9m4-1V8a1 1 0 011-1h2.586a1 1 0 01.707.293l3.414 3.414a1 1 0 01.293.707V16a1 1 0 01-1 1h-1m-6-1a1 1 0 001 1h1M5 17a2 2 0 104 0m-4 0a2 2 0 114 0m6 0a2 2 0 104 0m-4 0a2 2 0 114 0" />
-                            </svg>
-                            Courier Dashboard
-                          </div>
-                        </Link>
-                      )}
-                      <hr className="my-2 border-gray-200 dark:border-gray-700" />
+                      <div className="mx-4 my-1 h-px bg-forest/10 dark:bg-white/10" />
                       <button
+                        type="button"
+                        role="menuitem"
                         onClick={handleLogout}
-                        className="w-full text-left px-4 py-2 text-sm text-red-600 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-gray-700"
+                        className="block w-full px-4 py-2.5 text-left text-sm text-red-700 hover:bg-red-50 dark:text-red-300 dark:hover:bg-red-950/40"
                       >
-                        <div className="flex items-center gap-2">
-                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                          </svg>
-                          Logout
-                        </div>
+                        Sign out
                       </button>
                     </div>
                   )}
-                </div>
-              ) : (
-                <>
-                  {/* Login — for general users/buyers */}
-                  <Link
-                    href="/login"
-                    className="hidden md:block text-sm font-bold px-5 py-2.5 rounded-lg hover:bg-gray-100 dark:hover:bg-white/5 transition-all text-gray-700 dark:text-gray-300"
-                  >
-                    Login
-                  </Link>
-
-                  {/* Sign Up — for general users/buyers */}
-                  <Link
-                    href="/signup"
-                    className="hidden md:block bg-green-500 text-white text-sm font-bold px-6 py-2.5 rounded-lg shadow-lg shadow-green-500/20 hover:scale-105 active:scale-95 transition-all"
-                  >
-                    Sign Up
-                  </Link>
                 </>
-              )}
-
-              {/* Mobile menu button */}
-              <button
-                onClick={() => setMobileOpen(true)}
-                className="md:hidden p-2 text-gray-600 hover:text-green-600 transition-colors cursor-pointer"
-              >
-                <svg
-                  className="w-6 h-6"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
+              ) : (
+                <Link
+                  href="/login"
+                  className="inline-flex h-11 items-center gap-2 rounded-full px-3.5 text-sm font-medium text-forest transition-colors hover:bg-forest/[0.06] dark:text-ivory dark:hover:bg-white/[0.06]"
                 >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M4 6h16M4 12h16M4 18h16"
-                  />
-                </svg>
-              </button>
+                  <IconUser className="h-[21px] w-[21px]" />
+                  Account
+                </Link>
+              )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Open menu"
+              aria-expanded={mobileOpen}
+              className="grid h-11 w-11 place-items-center rounded-full text-forest transition-colors hover:bg-forest/[0.06] dark:text-ivory dark:hover:bg-white/[0.06] md:hidden"
+            >
+              <IconMenu className="h-6 w-6" />
+            </button>
           </div>
         </div>
       </header>
 
-      <MobileNav open={mobileOpen} onClose={() => setMobileOpen(false)} />
+      <MobileNav
+        open={mobileOpen}
+        onClose={() => setMobileOpen(false)}
+        items={items}
+        onLogout={handleLogout}
+        onSearch={() => {
+          setMobileOpen(false);
+          setSearchOpen(true);
+        }}
+      />
+      <SearchDialog open={searchOpen} onClose={() => setSearchOpen(false)} />
     </>
   );
 }

@@ -1,19 +1,24 @@
 import Link from "next/link";
-import Button from "@/components/ui/Button";
+import { btnPrimary, btnSecondary, eyebrow } from "@/components/packages/styles";
 
 export default function NotFound() {
   return (
-    <div className="flex flex-col items-center justify-center min-h-[60vh] px-4 text-center">
-      <div className="w-24 h-24 bg-green-100 dark:bg-green-900/30 rounded-full flex items-center justify-center mb-6">
-        <span className="text-4xl">🔍</span>
-      </div>
-      <h1 className="text-3xl font-bold text-gray-900 dark:text-white mb-2">Page Not Found</h1>
-      <p className="text-gray-500 dark:text-gray-400 mb-6 max-w-md">
-        The page you&apos;re looking for doesn&apos;t exist or has been moved.
+    <div className="mx-auto flex min-h-[60vh] max-w-xl flex-col items-center justify-center px-4 py-20 text-center">
+      <p className={eyebrow}>Page not found</p>
+      <h1 className="mt-4 font-display text-4xl text-forest dark:text-ivory md:text-5xl">
+        This page isn&apos;t in the box
+      </h1>
+      <p className="mt-4 max-w-md leading-relaxed text-ink-muted dark:text-ivory/70">
+        It may have moved, or it may no longer be available. Our packages are just a tap away.
       </p>
-      <Link href="/">
-        <Button size="lg">Back to Home</Button>
-      </Link>
+      <div className="mt-8 flex flex-wrap justify-center gap-3">
+        <Link href="/packages" className={btnPrimary}>
+          See our packages
+        </Link>
+        <Link href="/" className={btnSecondary}>
+          Back to home
+        </Link>
+      </div>
     </div>
   );
 }

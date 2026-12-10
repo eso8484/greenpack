@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isFoodstuffOnly, VENDOR_PORTAL_CLOSED_MESSAGE } from "@/lib/storefront-mode";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { generateNumericOtp } from "@/lib/security";
@@ -50,6 +51,11 @@ export async function POST(request: Request) {
     }
 
     const loginMode: "customer" | "vendor" = mode === "vendor" ? "vendor" : "customer";
+    // Foodstuff-only mode closes the vendor lane on the server, not just in
+    // the page — a hand-built request must not be the way back in.
+    if (loginMode === "vendor" && isFoodstuffOnly()) {
+      return NextResponse.json({ success: false, error: VENDOR_PORTAL_CLOSED_MESSAGE }, { status: 403 });
+    }
     const normalizedEmail = email.trim().toLowerCase();
 
     // ─── Step 0: which account is this lane asking for? ──────────────────────

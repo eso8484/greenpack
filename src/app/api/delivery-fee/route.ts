@@ -3,9 +3,16 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { ALLOWED_DELIVERY_STATE_ALIASES } from "@/lib/constants";
 import { calculateDeliveryFee, haversineKm } from "@/lib/utils";
+import { quotePackageDelivery } from "@/lib/delivery-hub";
 
 const BodySchema = z.object({
-  shopId: z.string().min(1),
+  /**
+   * The shop the goods leave from. Omitted for a package order: packages ship
+   * from Green Pack Delight's own hub (src/lib/delivery-hub.ts), priced with
+   * the same formula and the same Abuja-only rule. POST /api/orders recomputes
+   * the package fee itself — this endpoint only shows it to the customer.
+   */
+  shopId: z.string().min(1).optional(),
   customerLat: z.number().finite(),
   customerLng: z.number().finite(),
   customerState: z.string().optional(),
@@ -32,6 +39,16 @@ export async function POST(request: Request) {
     }
 
     const { shopId, customerLat, customerLng, customerState } = parsed.data;
+
+    if (!shopId) {
+      const quote = quotePackageDelivery(customerLat, customerLng);
+      return NextResponse.json({
+        success: true,
+        data: quote.ok
+          ? { distanceKm: quote.distanceKm, fee: quote.fee }
+          : { distanceKm: quote.distanceKm, fee: 0, blocked: true, reason: quote.reason },
+      });
+    }
 
     const supabase = await createClient();
     let { data: shop, error } = await supabase

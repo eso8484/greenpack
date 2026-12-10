@@ -295,21 +295,23 @@ export default function AddressAutocomplete({
         />
         {/* status icon: spinner while loading, check once resolved */}
         <span className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">
+          {/* Inline SVG rather than the ~4 MB icon font: this field is on the
+              checkout path, which must stay light on mobile data. */}
           {loading ? (
-            <span className="material-symbols-outlined text-base text-gray-400 animate-spin">
-              progress_activity
-            </span>
+            <svg viewBox="0 0 24 24" className="h-4 w-4 animate-spin text-gray-400" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2.5" fill="none" />
+              <path d="M21 12a9 9 0 00-9-9" stroke="currentColor" strokeWidth="2.5" fill="none" strokeLinecap="round" />
+            </svg>
           ) : resolved ? (
-            <span
-              title="Location confirmed"
-              className="material-symbols-outlined text-base text-green-600 dark:text-green-400"
-            >
-              verified
-            </span>
+            <svg viewBox="0 0 24 24" className="h-[18px] w-[18px] text-forest dark:text-gold" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" role="img" aria-label="Location confirmed">
+              <circle cx="12" cy="12" r="8.5" />
+              <path d="M8.5 12.2l2.4 2.4 4.6-4.9" />
+            </svg>
           ) : (
-            <span className="material-symbols-outlined text-base text-gray-400">
-              search
-            </span>
+            <svg viewBox="0 0 24 24" className="h-4 w-4 text-gray-400" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="6.5" />
+              <path d="M20 20l-4.2-4.2" />
+            </svg>
           )}
         </span>
 
@@ -341,9 +343,10 @@ export default function AddressAutocomplete({
                         : "hover:bg-gray-50 dark:hover:bg-gray-700/50"
                     )}
                   >
-                    <span className="material-symbols-outlined text-base text-green-600 dark:text-green-400 mt-0.5">
-                      location_on
-                    </span>
+                    <svg viewBox="0 0 24 24" className="mt-0.5 h-4 w-4 shrink-0 text-forest dark:text-gold" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0113 0c0 5.4-6.5 11-6.5 11z" />
+                      <circle cx="12" cy="10" r="2.3" />
+                    </svg>
                     {s.mainText ? (
                       <span className="leading-snug">
                         <span className="text-gray-900 dark:text-white font-medium">

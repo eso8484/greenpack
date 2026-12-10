@@ -1,208 +1,96 @@
 "use client";
 
-import { useWishlist } from "@/hooks/useWishlist";
 import Link from "next/link";
-import Image from "next/image";
-import Card from "@/components/ui/Card";
-import Button from "@/components/ui/Button";
-import EmptyState from "@/components/ui/EmptyState";
-import Rating from "@/components/ui/Rating";
-import PriceTag from "@/components/ui/PriceTag";
-import WishlistButton from "@/components/ui/WishlistButton";
-import { BLUR_PLACEHOLDER } from "@/lib/utils";
-import { Shop, Product } from "@/types";
-import { motion } from "framer-motion";
+import { useEffect, useState } from "react";
+import { useWishlist } from "@/hooks/useWishlist";
+import { useStorefrontMode } from "@/components/providers/StorefrontModeProvider";
+import type { FoodPackage } from "@/types";
+import PackageCard from "@/components/packages/PackageCard";
+import dynamic from "next/dynamic";
+import { btnPrimary, eyebrow } from "@/components/packages/styles";
+import { IconHeart } from "@/components/packages/icons";
 
+// Lazy: saved shops and products only exist with the marketplace on.
+const MarketplaceWishlist = dynamic(() => import("@/components/wishlist/MarketplaceWishlist"));
+
+/**
+ * Saved packages (build prompt §13.3: "Wishlist — keep for packages. Hide any
+ * saved items from hidden categories").
+ *
+ * The browser only remembers what was saved; what is shown is re-read from the
+ * live catalogue, so a package that has since been hidden simply drops out
+ * rather than linking to a page that 404s. In Foodstuff-only mode saved shops
+ * and products — all in hidden categories — are not shown at all.
+ */
 export default function WishlistPage() {
-  const { items, wishlistCount } = useWishlist();
+  const { foodstuffOnly } = useStorefrontMode();
+  const { items, removeFromWishlist } = useWishlist();
+  const savedIds = items.filter((i) => i.type === "package").map((i) => i.id);
+  const [live, setLive] = useState<FoodPackage[] | null>(null);
 
-  const shopItems = items.filter((item) => item.type === "shop");
-  const productItems = items.filter((item) => item.type === "product");
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/packages")
+      .then((r) => r.json())
+      .then((json: { data?: FoodPackage[] }) => {
+        if (!cancelled) setLive(Array.isArray(json.data) ? json.data : []);
+      })
+      .catch(() => {
+        if (!cancelled) setLive([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  if (wishlistCount === 0) {
-    return (
-      <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
-        <div className="max-w-7xl mx-auto px-4 py-16">
-          <div className="flex items-center gap-3 mb-8">
-            <span className="flex items-center justify-center w-11 h-11 rounded-2xl bg-gradient-to-br from-green-500 to-emerald-500 text-white shadow-lg shadow-green-500/25">
-              <span className="material-symbols-outlined fill-1">favorite</span>
-            </span>
-            <h1 className="text-2xl md:text-3xl font-black text-gray-900 dark:text-white tracking-tight">
-              My wishlist
-            </h1>
-          </div>
-          <EmptyState
-            title="Your wishlist is empty"
-            description="Start exploring and save your favorite shops and products"
-            actionLabel="Browse Shops"
-            actionHref="/browse"
-          />
-        </div>
-      </div>
-    );
-  }
+  const saved = live ? live.filter((p) => savedIds.includes(p.id)) : [];
 
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
-      <div className="max-w-7xl mx-auto px-4 py-12">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-        >
-          <div className="flex items-center gap-3 mb-8">
-            <span className="flex items-center justify-center w-12 h-12 rounded-2xl bg-gradient-to-br from-green-500 to-emerald-500 text-white shadow-lg shadow-green-500/25 shrink-0">
-              <span className="material-symbols-outlined fill-1">favorite</span>
-            </span>
-            <div>
-              <h1 className="text-2xl md:text-3xl font-black text-gray-900 dark:text-white tracking-tight">
-                My wishlist
-              </h1>
-              <p className="text-sm text-gray-600 dark:text-gray-400">
-                {wishlistCount} {wishlistCount === 1 ? "item" : "items"} saved
-              </p>
-            </div>
-          </div>
+    <div className="mx-auto max-w-6xl px-4 pb-20 pt-8 md:px-6 md:pt-12">
+      <p className={eyebrow}>Saved</p>
+      <h1 className="mt-3 font-display text-3xl text-forest dark:text-ivory md:text-4xl">Saved packages</h1>
 
-          {/* Saved Shops */}
-          {shopItems.length > 0 && (
-            <div className="mb-12">
-              <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-6">
-                Shops ({shopItems.length})
-              </h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {shopItems.map((item) => {
-                  const shop = item.data as Shop;
-                  return (
-                    <motion.div
-                      key={item.id}
-                      initial={{ opacity: 0, scale: 0.95 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.95 }}
-                    >
-                      <Link href={`/shop/${shop.id}`}>
-                        <Card className="h-full rounded-2xl overflow-hidden border border-gray-100 dark:border-gray-700 shadow-sm hover:shadow-xl hover:shadow-green-500/10 transition-all group">
-                          <div className="relative h-48 overflow-hidden">
-                            <Image
-                              src={shop.images.thumbnail}
-                              alt={shop.name}
-                              fill
-                              className="object-cover group-hover:scale-105 transition-transform duration-500"
-                              unoptimized
-                              placeholder="blur"
-                              blurDataURL={BLUR_PLACEHOLDER}
-                            />
-                            {shop.isVerified && (
-                              <div className="absolute top-4 left-4 bg-white/90 dark:bg-gray-900/90 backdrop-blur-sm px-3 py-1 rounded-full flex items-center gap-1 shadow-sm">
-                                <span className="material-symbols-outlined text-green-500 text-sm fill-1">
-                                  verified
-                                </span>
-                                <span className="text-xs font-bold uppercase tracking-wide text-gray-800 dark:text-gray-200">
-                                  Certified
-                                </span>
-                              </div>
-                            )}
-                            <div className="absolute top-4 right-4 z-10">
-                              <WishlistButton
-                                id={shop.id}
-                                type="shop"
-                                data={shop}
-                                size="sm"
-                              />
-                            </div>
-                          </div>
-                          <div className="p-6">
-                            <div className="flex justify-between items-start gap-2 mb-2">
-                              <h3 className="text-xl font-bold text-gray-900 dark:text-white line-clamp-1">
-                                {shop.name}
-                              </h3>
-                              <Rating
-                                value={shop.rating}
-                                reviewCount={shop.reviewCount}
-                                size="sm"
-                              />
-                            </div>
-                            <p className="text-gray-500 dark:text-gray-400 text-sm mb-4 line-clamp-2">
-                              {shop.shortDescription}
-                            </p>
-                            <div className="flex items-center gap-1 text-gray-400 text-xs mb-4">
-                              <span className="material-symbols-outlined text-sm">
-                                location_on
-                              </span>
-                              <span className="line-clamp-1">
-                                {shop.location.address}, {shop.location.city}
-                              </span>
-                            </div>
-                          </div>
-                        </Card>
-                      </Link>
-                    </motion.div>
-                  );
-                })}
-              </div>
+      {live === null ? (
+        <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-6" aria-busy="true">
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="h-72 animate-pulse rounded-xl bg-ivory-200/70 dark:bg-forest-900" />
+          ))}
+        </div>
+      ) : saved.length === 0 ? (
+        <div className="mt-8 flex flex-col items-center rounded-xl border border-dashed border-forest/20 px-6 py-16 text-center dark:border-white/15">
+          <span className="grid h-16 w-16 place-items-center rounded-full bg-forest/[0.06] text-forest ring-1 ring-gold/40 dark:bg-ivory/[0.06] dark:text-ivory">
+            <IconHeart className="h-7 w-7" />
+          </span>
+          <h2 className="mt-5 font-display text-2xl text-forest dark:text-ivory">Nothing saved yet</h2>
+          <p className="mt-2 max-w-sm text-sm text-ink-muted dark:text-ivory/60">
+            Tap Save on any package to keep it here for later.
+          </p>
+          <Link href="/packages" className={`${btnPrimary} mt-6`}>
+            See our packages
+          </Link>
+        </div>
+      ) : (
+        <div className="mt-8 grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-6">
+          {saved.map((pkg) => (
+            <div key={pkg.id} className="flex flex-col gap-2">
+              <PackageCard pkg={pkg} />
+              <button
+                type="button"
+                onClick={() => removeFromWishlist(pkg.id, "package")}
+                className="self-start px-1 text-sm text-ink-muted underline-offset-4 hover:text-forest hover:underline dark:text-ivory/60 dark:hover:text-ivory"
+              >
+                Remove from saved
+              </button>
             </div>
-          )}
+          ))}
+        </div>
+      )}
 
-          {/* Saved Products */}
-          {productItems.length > 0 && (
-            <div>
-              <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-6">
-                Products ({productItems.length})
-              </h2>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                {productItems.map((item) => {
-                  const product = item.data as Product;
-                  return (
-                    <motion.div
-                      key={item.id}
-                      initial={{ opacity: 0, scale: 0.95 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.95 }}
-                    >
-                      <Card className="rounded-2xl group overflow-hidden">
-                        <div className="relative aspect-square overflow-hidden bg-gray-100 dark:bg-gray-800">
-                          <Image
-                            src={product.image}
-                            alt={product.name}
-                            fill
-                            className="object-cover group-hover:scale-105 transition-transform duration-500"
-                            unoptimized
-                            placeholder="blur"
-                            blurDataURL={BLUR_PLACEHOLDER}
-                          />
-                          <div className="absolute top-2 right-2 z-10">
-                            <WishlistButton
-                              id={product.id}
-                              type="product"
-                              data={product}
-                              size="sm"
-                            />
-                          </div>
-                        </div>
-                        <div className="p-3">
-                          <h4 className="font-medium text-gray-900 dark:text-white text-sm mb-1 leading-tight line-clamp-2">
-                            {product.name}
-                          </h4>
-                          <PriceTag
-                            price={product.price}
-                            originalPrice={product.originalPrice}
-                            className="mb-2"
-                          />
-                          <Link href={`/shop/${product.shopId}`}>
-                            <Button size="sm" className="w-full">
-                              View Shop
-                            </Button>
-                          </Link>
-                        </div>
-                      </Card>
-                    </motion.div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </motion.div>
-      </div>
+      {!foodstuffOnly && (
+        <div className="mt-16">
+          <MarketplaceWishlist />
+        </div>
+      )}
     </div>
   );
 }

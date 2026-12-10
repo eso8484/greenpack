@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { adminUrl, isAdminHost, isCourierHost, isVendorHost, siteUrl } from "@/lib/hosts";
+import { isFoodstuffOnly } from "@/lib/storefront-mode";
 
 // Routes that require authentication (any role).
 // `/vendor/register` is public — both guests and signed-in users land on the
@@ -242,6 +243,71 @@ async function adminGateValue(secret: string): Promise<string> {
   return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// ── Foodstuff-only mode ──────────────────────────────────────────────────────
+//
+// While FOODSTUFF_ONLY is on (the launch configuration, src/lib/storefront-mode.ts)
+// the marketplace is hidden, not deleted, and hiding links is not enough (build
+// prompt §13.4): the routes themselves close.
+//
+// Pages redirect to /packages with a PERMANENT status, as the brief asks, so
+// search engines transfer the old URLs. Two headers keep that reversible:
+// `Cache-Control: no-store`, because browsers otherwise cache a 308 forever and a
+// returning visitor would never see /browse again after the switch is turned off;
+// and `X-Robots-Tag: noindex`, so nothing on the closed paths is indexed.
+//
+// The courier hub and the admin console are deliberately untouched: "Courier
+// portal: no change", and the admin needs every category in reach.
+
+/** Customer-host page paths that close, matched as exact paths or prefixes. */
+const FOODSTUFF_CLOSED_PREFIXES = ["/browse", "/shop", "/sell", "/vendor", "/seller"];
+/** `/foodstuff` itself closes; `/foodstuff/order/*` (past orders) stays open. */
+const FOODSTUFF_CLOSED_EXACT = ["/foodstuff"];
+
+function isFoodstuffClosedPath(pathname: string): boolean {
+  if (FOODSTUFF_CLOSED_EXACT.includes(pathname)) return true;
+  return FOODSTUFF_CLOSED_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+}
+
+/**
+ * Marketplace and vendor APIs that refuse while the store is single-seller.
+ * Reads of shops/products/services stay open — those routes apply the
+ * category-visibility rule themselves — but every write, and everything a
+ * vendor account does, is refused here.
+ */
+function isFoodstuffClosedApi(pathname: string, method: string): boolean {
+  if (pathname.startsWith("/api/seller/") || pathname === "/api/seller") return true;
+  if (pathname.startsWith("/api/vendor/") || pathname === "/api/vendor") return true;
+  const marketplace = ["/api/shops", "/api/products", "/api/services"].some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+  return marketplace && method !== "GET" && method !== "HEAD";
+}
+
+function isAssetRequest(pathname: string): boolean {
+  if (pathname.startsWith("/_next")) return true;
+  const last = pathname.slice(pathname.lastIndexOf("/") + 1);
+  return last.includes(".");
+}
+
+function closedRedirect(target: string | URL): NextResponse {
+  const response = NextResponse.redirect(target, 308);
+  response.headers.set("Cache-Control", "no-store");
+  response.headers.set("X-Robots-Tag", "noindex");
+  return response;
+}
+
+function closedApi(): NextResponse {
+  return NextResponse.json(
+    {
+      success: false,
+      error: "Green Pack Delight is the only seller for now, so vendor and marketplace changes are closed.",
+    },
+    { status: 403, headers: { "Cache-Control": "no-store" } }
+  );
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -268,6 +334,37 @@ export async function middleware(request: NextRequest) {
       ? COURIER_REWRITES.get(pathname)
       : undefined;
   const effectivePathname = rewriteTo ?? pathname;
+  const foodstuffOnly = isFoodstuffOnly();
+
+  // ── Foodstuff-only closures (see the block comment above the function) ────
+  // Placed before the Supabase client is even created: none of these answers
+  // depends on who is asking, so they cost no auth round-trip.
+  if (foodstuffOnly && onVendorHost && !isAssetRequest(pathname)) {
+    // The vendor centre is closed to everyone: no sign-up, no sign-in, no pages.
+    // Vendor records stay in the database, untouched, for the day it reopens.
+    if (pathname.startsWith("/api")) return closedApi();
+    return closedRedirect(siteUrl("/packages"));
+  }
+  if (foodstuffOnly && !onVendorHost && !onCourierHost && !onAdminHost) {
+    if (pathname.startsWith("/api")) {
+      if (isFoodstuffClosedApi(pathname, request.method)) return closedApi();
+    } else if (isFoodstuffClosedPath(pathname)) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/packages";
+      url.search = "";
+      return closedRedirect(url);
+    } else if (
+      (pathname === "/login" && request.nextUrl.searchParams.get("mode") === "vendor") ||
+      (pathname === "/signup" && request.nextUrl.searchParams.get("role") === "vendor")
+    ) {
+      // The vendor lanes of the shared auth pages close too. A temporary
+      // redirect: /login itself is very much open.
+      const url = request.nextUrl.clone();
+      url.searchParams.delete("mode");
+      url.searchParams.delete("role");
+      return NextResponse.redirect(url, 307);
+    }
+  }
 
   let supabaseResponse = NextResponse.next({ request });
 
@@ -480,7 +577,9 @@ export async function middleware(request: NextRequest) {
     // sign-in door. Both return an absolute URL rather than a cloned same-host
     // path, for the same reason rule 6 exists for vendors and couriers.
     if (onAdminHost && profile?.role !== "admin") {
-      return withAuthCookies(NextResponse.redirect(new URL(siteUrl("/browse"))));
+      return withAuthCookies(
+        NextResponse.redirect(new URL(siteUrl(foodstuffOnly ? "/" : "/browse")))
+      );
     }
     if (!onAdminHost && profile?.role === "admin") {
       return withAuthCookies(
@@ -496,7 +595,9 @@ export async function middleware(request: NextRequest) {
     // Reachable now only on the admin host: the two early returns above take an
     // admin off every other host and take everyone else off this one.
     else if (profile?.role === "admin") url.pathname = "/admin";
-    else url.pathname = "/browse";
+    // A signed-in shopper goes to the store's front door. In Foodstuff-only
+    // mode that is the packages homepage; /browse is closed.
+    else url.pathname = foodstuffOnly ? "/" : "/browse";
     url.search = "";
     return withAuthCookies(NextResponse.redirect(url));
   }

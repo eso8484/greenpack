@@ -1,4 +1,5 @@
 import { createServerClient } from "@supabase/ssr";
+import { isFoodstuffOnly } from "@/lib/storefront-mode";
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isCourierHost, isVendorHost, vendorUrl, VENDOR_ORIGIN } from "@/lib/hosts";
@@ -25,6 +26,13 @@ export async function GET(request: NextRequest) {
   // that predates the split behaves exactly as before.
   const loginMode: "customer" | "vendor" =
     searchParams.get("mode") === "vendor" ? "vendor" : "customer";
+  // Foodstuff-only mode: there is no vendor sign-in to finish. Send the
+  // browser to the customer sign-in with a reason rather than minting a session.
+  if (loginMode === "vendor" && isFoodstuffOnly()) {
+    const closed = new URL("/login", origin);
+    closed.searchParams.set("error", "vendor_closed");
+    return NextResponse.redirect(closed);
+  }
   // Two different questions, deliberately kept apart:
   //   onVendorHost  — which host did this request actually arrive on?
   //   useVendorHost — does the caller want the vendor lane?

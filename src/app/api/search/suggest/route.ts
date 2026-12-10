@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { categories } from "@/lib/data/categories";
 import { shopImagesComplete } from "@/lib/utils";
+import { isFoodstuffOnly } from "@/lib/storefront-mode";
+import { getPublicPackages } from "@/lib/packages";
+import { hitSummary, searchPackages } from "@/lib/package-search";
 
 /**
  * Lightweight autocomplete endpoint for the header + hero search bars.
@@ -17,7 +20,7 @@ import { shopImagesComplete } from "@/lib/utils";
 export const dynamic = "force-dynamic";
 
 export interface Suggestion {
-  type: "shop" | "service" | "product" | "category";
+  type: "package" | "shop" | "service" | "product" | "category";
   label: string;
   sublabel?: string;
   href: string;
@@ -40,6 +43,23 @@ export async function GET(request: Request) {
     }
 
     const normalized = query.toLowerCase();
+
+    // Packages first, always. In Foodstuff-only mode they are the ONLY answer
+    // (build prompt §13.3): no shop, service, product or category — hidden
+    // categories must never appear in suggestions — so return before the
+    // marketplace queries below even run.
+    const packageMatches: Suggestion[] = searchPackages(await getPublicPackages(), query)
+      .slice(0, 6)
+      .map((hit) => ({
+        type: "package",
+        label: hit.pkg.name,
+        sublabel: hitSummary(hit),
+        href: `/packages/${hit.pkg.slug}`,
+      }));
+
+    if (isFoodstuffOnly()) {
+      return NextResponse.json({ success: true, data: packageMatches });
+    }
 
     // Category matches come from the static list — instant, no DB hit.
     const categoryMatches: Suggestion[] = categories
@@ -128,7 +148,7 @@ export async function GET(request: Request) {
 
       return NextResponse.json({
         success: true,
-        data: dedupe([...shopMatches, ...categoryMatches, ...serviceMatches, ...productMatches]),
+        data: dedupe([...packageMatches, ...shopMatches, ...categoryMatches, ...serviceMatches, ...productMatches]),
       });
     }
 
@@ -204,7 +224,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       success: true,
-      data: dedupe([...shopMatches, ...categoryMatches, ...serviceMatches, ...productMatches]),
+      data: dedupe([...packageMatches, ...shopMatches, ...categoryMatches, ...serviceMatches, ...productMatches]),
     });
   } catch (err) {
     console.error("GET /api/search/suggest", err);

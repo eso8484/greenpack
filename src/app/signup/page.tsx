@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { useAuth } from "@/hooks/useAuth";
 import { createClient } from "@/lib/supabase/client";
 import { vendorUrl } from "@/lib/hosts";
+import { useStorefrontMode } from "@/components/providers/StorefrontModeProvider";
 import PasswordStrength, {
   isPasswordStrong,
 } from "@/components/auth/PasswordStrength";
@@ -43,7 +44,9 @@ export default function SignUpPage() {
     return rawRedirect;
   }, [rawRedirect]);
 
-  const defaultDestination = "/browse";
+  // The store's front door: the packages homepage while /browse is closed.
+  const { foodstuffOnly } = useStorefrontMode();
+  const defaultDestination = foodstuffOnly ? "/" : "/browse";
 
   const [step, setStep] = useState<Step>("form");
   const [form, setForm] = useState({
@@ -709,7 +712,7 @@ export default function SignUpPage() {
                 Log in
               </Link>
             </p>
-            {!isVendorSignup ? (
+            {foodstuffOnly ? null : !isVendorSignup ? (
               <p className="text-sm text-gray-500 dark:text-gray-400">
                 Want to sell or offer services?{" "}
                 <Link

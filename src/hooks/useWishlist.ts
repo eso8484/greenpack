@@ -1,8 +1,11 @@
 import { useContext } from "react";
 import WishlistContext, {
   WishlistItemType,
+  type WishlistPackage,
 } from "@/context/WishlistContext";
 import { Shop, Product } from "@/types";
+
+type WishlistData = Shop | Product | WishlistPackage;
 
 export function useWishlist() {
   const context = useContext(WishlistContext);
@@ -15,7 +18,7 @@ export function useWishlist() {
   const addToWishlist = (
     id: string,
     type: WishlistItemType,
-    data: Shop | Product
+    data: WishlistData
   ) => {
     dispatch({
       type: "ADD_ITEM",
@@ -42,7 +45,7 @@ export function useWishlist() {
   const toggleWishlist = (
     id: string,
     type: WishlistItemType,
-    data: Shop | Product
+    data: WishlistData
   ) => {
     if (isInWishlist(id, type)) {
       removeFromWishlist(id, type);

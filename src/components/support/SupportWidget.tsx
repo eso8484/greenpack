@@ -590,9 +590,17 @@ export default function SupportWidget() {
             transition={{ type: "spring", stiffness: 400, damping: 25 }}
             onClick={openWidget}
             aria-label="Open support chat"
-            className="fixed bottom-5 right-5 md:bottom-6 md:right-6 z-[60] h-14 w-14 rounded-full bg-green-600 hover:bg-green-700 dark:bg-green-500 dark:hover:bg-green-600 text-white shadow-lg shadow-green-600/30 grid place-items-center"
+            className={`fixed right-5 md:bottom-6 md:right-6 z-[60] h-14 w-14 rounded-full bg-forest hover:bg-forest-700 dark:bg-ivory dark:text-forest-950 dark:hover:bg-white text-ivory shadow-lg shadow-forest/30 ring-1 ring-gold/40 grid place-items-center ${
+              // A package page pins its add-to-cart bar to the bottom of a
+              // phone screen; lift the launcher above it rather than over it.
+              /^\/packages\/[^/]+/.test(pathname ?? "") ? "bottom-24" : "bottom-5"
+            }`}
           >
-            <span className="material-symbols-outlined text-[26px]">chat_bubble</span>
+            {/* Inline SVG, not the icon font: this launcher is on every storefront
+                page, and the font is ~4 MB. */}
+            <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M20.5 11.5a8 8 0 01-11.8 7L4 20l1.4-4.3A8 8 0 1120.5 11.5z" />
+            </svg>
             {unread > 0 && (
               <span className="absolute -top-1 -right-1 min-w-[20px] h-5 px-1.5 rounded-full bg-red-500 text-white text-xs font-bold grid place-items-center ring-2 ring-white dark:ring-gray-900">
                 {unread > 9 ? "9+" : unread}

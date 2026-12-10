@@ -8,13 +8,96 @@
     --color-primary-dark: 22 163 74;
   }
 
+  /* Ivory ground, deep-green ink (build prompt §4). Dark mode keeps the same
+     story at night: forest ground, ivory ink, the same gold. */
   body {
-    @apply bg-[#f6f8f7] text-gray-900 antialiased dark:bg-[#122017] dark:text-gray-100;
-    font-family: 'Inter', sans-serif;
+    @apply bg-ivory text-ink antialiased dark:bg-forest-950 dark:text-ivory;
   }
 
   html {
     scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* One visible, on-brand focus ring for every keyboard stop. */
+  :focus-visible {
+    outline: 2px solid #c9a24b;
+    outline-offset: 3px;
+  }
+}
+
+/* ── Simple Luxury Packages ─────────────────────────────────────────────────
+   Restraint is the brief: one thin gold line per card, generous space, no
+   decorative loops. The few motions below are one-shot entrances and hover
+   lifts, and all of them stop under prefers-reduced-motion. */
+@layer components {
+  /* The single gold hairline a card is allowed. */
+  .gold-rule {
+    @apply h-px w-full bg-gradient-to-r from-transparent via-gold to-transparent;
+  }
+
+  /* Display headings: Playfair with tightened tracking and optical balance. */
+  .font-display {
+    font-feature-settings: "liga", "kern";
+    text-wrap: balance;
+  }
+}
+
+@layer utilities {
+  .animate-rise {
+    animation: rise 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+
+  .animate-fade {
+    animation: fadeIn 0.6s ease-out both;
+  }
+
+  .text-pretty {
+    text-wrap: pretty;
+  }
+
+  /* Hide the native number spinners on quantity steppers. */
+  .no-spin::-webkit-outer-spin-button,
+  .no-spin::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  .no-spin {
+    -moz-appearance: textfield;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-rise,
+  .animate-fade {
+    animation: none !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -32,29 +115,29 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #f1f5f9;
+  background: #f3ecdb;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #22c55e;
+  background: #33785b;
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #16a34a;
+  background: #0f3d2e;
 }
 
 /* Dark mode scrollbar */
 .dark ::-webkit-scrollbar-track {
-  background: #1f2937;
+  background: #061c15;
 }
 
 .dark ::-webkit-scrollbar-thumb {
-  background: #4ade80;
+  background: #226146;
 }
 
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: #22c55e;
+  background: #c9a24b;
 }
 
 /* Smooth gradient animation for hero backgrounds */

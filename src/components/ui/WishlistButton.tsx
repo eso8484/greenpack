@@ -1,7 +1,7 @@
 "use client";
 
 import { useWishlist } from "@/hooks/useWishlist";
-import { WishlistItemType } from "@/context/WishlistContext";
+import { WishlistItemType, type WishlistPackage } from "@/context/WishlistContext";
 import { Shop, Product } from "@/types";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
@@ -9,7 +9,7 @@ import { toast } from "sonner";
 interface WishlistButtonProps {
   id: string;
   type: WishlistItemType;
-  data: Shop | Product;
+  data: Shop | Product | WishlistPackage;
   className?: string;
   size?: "sm" | "md" | "lg";
 }

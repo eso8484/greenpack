@@ -12,6 +12,7 @@ import AuthBackdrop from "@/components/auth/AuthBackdrop";
 import { useAuth } from "@/hooks/useAuth";
 import { createClient } from "@/lib/supabase/client";
 import { adminUrl, isAdminHost, isCourierHost, isVendorHost, siteUrl, vendorUrl } from "@/lib/hosts";
+import { useStorefrontMode } from "@/components/providers/StorefrontModeProvider";
 
 type LoginMethod = "email" | "phone";
 type LoginStage = "credentials" | "otp";
@@ -20,6 +21,21 @@ const RESET_EMAIL_COOLDOWN_MS = 60000;
 
 export default function LoginPage() {
   const searchParams = useSearchParams();
+  // Where a shopper lands after signing in: the store's front door. In
+  // Foodstuff-only mode /browse is closed, so that is the packages homepage.
+  const { foodstuffOnly } = useStorefrontMode();
+  const shopHome = foodstuffOnly ? "/" : "/browse";
+
+  // The OAuth callback refuses a vendor-lane sign-in in Foodstuff-only mode and
+  // lands here with ?error=vendor_closed — say why instead of failing silently.
+  const callbackError = searchParams.get("error");
+  useEffect(() => {
+    if (callbackError === "vendor_closed") {
+      toast.message("Vendor accounts are closed for now", {
+        description: "Green Pack Delight is the only seller. If you're shopping, sign in as a customer.",
+      });
+    }
+  }, [callbackError]);
   const { signIn } = useAuth();
   const [method, setMethod] = useState<LoginMethod>("email");
   const [form, setForm] = useState({ email: "", phone: "", password: "" });
@@ -188,7 +204,7 @@ export default function LoginPage() {
     // host's own destination, fail its role check, and end up back on the pitch
     // or in a 404. Send them to the storefront outright instead. Same rule 6
     // shape as the courier case, applied to the fourth host.
-    let target = onCourierHost || onAdminHost ? siteUrl("/browse") : "/browse";
+    let target = onCourierHost || onAdminHost ? siteUrl(shopHome) : shopHome;
     if (redirect) target = redirect;
     else if (role === "vendor") target = onVendorHost ? "/dashboard" : "/seller/dashboard";
     else if (role === "courier") target = onCourierHost ? "/dashboard" : "/courier/dashboard";
@@ -230,7 +246,7 @@ export default function LoginPage() {
       const onCourierHost = isCourierHost(window.location.host);
       const onAdminHost = isAdminHost(window.location.host);
 
-      let target = onCourierHost || onAdminHost ? siteUrl("/browse") : "/browse";
+      let target = onCourierHost || onAdminHost ? siteUrl(shopHome) : shopHome;
       if (redirect) target = redirect;
       else if (data.role === "vendor") target = onVendorHost ? "/dashboard" : "/seller/dashboard";
       else if (data.role === "courier") target = onCourierHost ? "/dashboard" : "/courier/dashboard";
@@ -299,7 +315,7 @@ export default function LoginPage() {
     callback.searchParams.set("mode", loginMode);
     callback.searchParams.set(
       "next",
-      redirect ?? (loginMode === "vendor" ? "/dashboard" : "/browse")
+      redirect ?? (loginMode === "vendor" ? "/dashboard" : shopHome)
     );
 
     const { data, error } = await supabase.auth.signInWithOAuth({
@@ -711,15 +727,18 @@ export default function LoginPage() {
             Create account
           </Link>
         </p>
-        <p className="mt-4 text-center text-sm text-gray-500 dark:text-gray-400">
-          Want to sell on GreenPack?{" "}
-          <Link
-            href={vendorSignupHref}
-            className="text-green-600 hover:text-green-700 dark:text-green-400 font-semibold"
-          >
-            Register your shop
-          </Link>
-        </p>
+        {/* Vendor sign-up is closed while Green Pack Delight is the only seller. */}
+        {!foodstuffOnly && (
+          <p className="mt-4 text-center text-sm text-gray-500 dark:text-gray-400">
+            Want to sell on GreenPack?{" "}
+            <Link
+              href={vendorSignupHref}
+              className="text-green-600 hover:text-green-700 dark:text-green-400 font-semibold"
+            >
+              Register your shop
+            </Link>
+          </p>
+        )}
       </div>
     </div>
   );

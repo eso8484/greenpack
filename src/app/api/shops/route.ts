@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { CreateShopSchema } from "@/lib/shop-schema";
+import { visibleShopCategoryIds } from "@/lib/catalog-visibility";
 
 export async function GET(request: Request) {
   try {
@@ -15,10 +16,20 @@ export async function GET(request: Request) {
     const limit = Math.min(parseInt(searchParams.get("limit") ?? "50"), 100);
     const offset = parseInt(searchParams.get("offset") ?? "0");
 
+    // The visibility rule (build prompt §13.2): while FOODSTUFF_ONLY is on,
+    // only shops in visible categories are public. In SQL, before `.range()`,
+    // for the same reason as the display rule below. With nothing visible there
+    // is nothing to query.
+    const visibleCategories = await visibleShopCategoryIds();
+    if (visibleCategories !== null && visibleCategories.length === 0) {
+      return NextResponse.json({ success: true, data: [], count: 0 });
+    }
+
     let dbQuery = supabase
       .from("shops")
       .select("*", { count: "exact" });
 
+    if (visibleCategories !== null) dbQuery = dbQuery.in("category_id", visibleCategories);
     if (category) dbQuery = dbQuery.eq("category_id", category);
     if (verified) dbQuery = dbQuery.eq("is_verified", true);
     if (featured) dbQuery = dbQuery.eq("is_featured", true);

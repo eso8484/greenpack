@@ -28,6 +28,52 @@ const config: Config = {
           900: "#14532d",
           950: "#052e16",
         },
+        // ── Simple Luxury Packages palette (build prompt §4) ──────────────────
+        // Deep green for headers and buttons, gold for thin lines and small
+        // accents, ivory for the page. Contrast was checked, not assumed:
+        //   forest-800 on ivory ≈ 11:1 · ivory on forest-800 ≈ 11:1
+        //   gold-500 on forest-800 ≈ 5.1:1 (fine as text on green)
+        //   gold-500 on ivory ≈ 2.2:1 — DECORATION ONLY on light grounds;
+        //   use gold-700 (≈ 4.7:1) when gold text must sit on ivory.
+        forest: {
+          DEFAULT: "#0F3D2E",
+          50: "#EFF6F2",
+          100: "#D8EAE0",
+          200: "#B2D4C3",
+          300: "#83B79F",
+          400: "#559679",
+          500: "#33785B",
+          600: "#226146",
+          700: "#174E38",
+          800: "#0F3D2E",
+          900: "#0B2F23",
+          950: "#061C15",
+        },
+        gold: {
+          DEFAULT: "#C9A24B",
+          50: "#FBF7EC",
+          100: "#F4EAD0",
+          200: "#E9D5A3",
+          300: "#DDBE74",
+          400: "#D3AE5C",
+          500: "#C9A24B",
+          600: "#B08A35",
+          700: "#8A6A1F",
+          800: "#6B5218",
+          900: "#4D3B12",
+        },
+        ivory: {
+          DEFAULT: "#FAF6EC",
+          50: "#FFFDF8",
+          100: "#FAF6EC",
+          200: "#F3ECDB",
+          300: "#E8DEC6",
+        },
+        ink: {
+          DEFAULT: "#16231D",
+          soft: "#3D4A43",
+          muted: "#56645C",
+        },
         // Warm "deal" accent — used for prices, hot/deal badges and CTAs that
         // need to pop against the green brand (marketplace energy).
         accent: {
@@ -45,6 +91,13 @@ const config: Config = {
       },
       fontFamily: {
         sans: ["var(--font-inter)", "ui-sans-serif", "system-ui", "sans-serif"],
+        // Headings only. Prices and figures stay in Inter: Playfair has no ₦
+        // glyph, and a fallback glyph mid-price looks like a typo.
+        display: ["var(--font-display)", "Georgia", "Cambria", "serif"],
+      },
+      boxShadow: {
+        soft: "0 1px 2px rgba(15, 61, 46, 0.04), 0 12px 32px -18px rgba(15, 61, 46, 0.22)",
+        lift: "0 2px 6px rgba(15, 61, 46, 0.06), 0 28px 56px -24px rgba(15, 61, 46, 0.32)",
       },
       animation: {
         "fade-in": "fadeIn 0.5s ease-in-out",

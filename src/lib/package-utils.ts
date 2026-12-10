@@ -1,0 +1,189 @@
+/**
+ * Pure helpers for food packages — safe on the server and in the browser.
+ *
+ * Anything that decides *whether* a package is public lives server-side in
+ * `src/lib/packages.ts`; this file only shapes data that has already been
+ * judged public.
+ */
+import type {
+  CartItem,
+  FoodPackage,
+  PackageCategory,
+  PackageItem,
+  PackageOption,
+} from "@/types";
+import { SELLER_NAME } from "@/lib/storefront-mode";
+
+/** The core row's fixed order — smallest to largest, never re-sorted. */
+export const CORE_CATEGORIES: PackageCategory[] = ["student", "family", "large_family"];
+
+/**
+ * The four "What's inside" headings, in reading order. Items with any other
+ * label (or none) are listed after them, so an owner-added heading still shows.
+ */
+export const PACKAGE_GROUP_ORDER = [
+  "Grains and staples",
+  "Proteins",
+  "Cooking essentials",
+  "Breakfast and drinks",
+];
+
+export const DEFAULT_DELIVERY_NOTE =
+  "Delivered across Abuja (FCT). Your delivery fee is worked out at checkout from your address.";
+
+export const DEFAULT_BEST_BEFORE_NOTE =
+  "Every item is sealed and checked before packing, with its best-before date printed on the pack. Use fresh produce such as tomatoes, pepper and onions first.";
+
+const NAIRA = new Intl.NumberFormat("en-NG", { maximumFractionDigits: 0 });
+
+/**
+ * `₦45,000`. A fixed `en-NG` locale on purpose — `toLocaleString()` with no
+ * locale formats differently on the server and in the browser, which is a
+ * hydration mismatch waiting to happen.
+ */
+export function formatNaira(amount: number): string {
+  return `₦${NAIRA.format(Math.round(amount))}`;
+}
+
+export function activeOptions(pkg: FoodPackage): PackageOption[] {
+  return pkg.options
+    .filter((o) => o.isActive)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+/** The option a card or detail page starts on: the default, else the first. */
+export function defaultOption(pkg: FoodPackage): PackageOption | null {
+  const options = activeOptions(pkg);
+  return options.find((o) => o.isDefault) ?? options[0] ?? null;
+}
+
+/** "From ₦…" — the cheapest priced option, or `null` while nothing is priced. */
+export function startingPrice(pkg: FoodPackage): number | null {
+  const priced = activeOptions(pkg)
+    .map((o) => o.priceNgn)
+    .filter((p): p is number => typeof p === "number" && p > 0);
+  return priced.length ? Math.min(...priced) : null;
+}
+
+/** Can this exact option be bought right now? Priced and active. */
+export function isPurchasable(option: PackageOption | null | undefined): option is PackageOption {
+  return Boolean(option && option.isActive && typeof option.priceNgn === "number" && option.priceNgn > 0);
+}
+
+export interface PackageItemGroup {
+  label: string;
+  items: PackageItem[];
+}
+
+/**
+ * The lines of "What's inside" for one option, under their headings.
+ *
+ * A line with `optionId === null` belongs to every option; a line tied to
+ * another option is left out. That is how "Stockfish — None" on the Single size
+ * works: the brief says create no record for that option, so there is simply no
+ * line to show.
+ */
+export function itemGroupsForOption(
+  pkg: FoodPackage,
+  optionId: string | null
+): PackageItemGroup[] {
+  const lines = pkg.items
+    .filter((item) => item.optionId === null || item.optionId === optionId)
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+
+  const byGroup = new Map<string, PackageItem[]>();
+  for (const line of lines) {
+    const label = line.groupLabel?.trim() || "What's inside";
+    const bucket = byGroup.get(label);
+    if (bucket) bucket.push(line);
+    else byGroup.set(label, [line]);
+  }
+
+  const rank = (label: string) => {
+    const index = PACKAGE_GROUP_ORDER.indexOf(label);
+    return index === -1 ? PACKAGE_GROUP_ORDER.length : index;
+  };
+
+  return [...byGroup.entries()]
+    .sort(([a], [b]) => rank(a) - rank(b))
+    .map(([label, items]) => ({ label, items }));
+}
+
+export function itemCountForOption(pkg: FoodPackage, optionId: string | null): number {
+  return itemGroupsForOption(pkg, optionId).reduce((sum, g) => sum + g.items.length, 0);
+}
+
+/**
+ * The core row: exactly one Student, one Family and one Large Family, in that
+ * fixed order (build prompt §9: "exactly three core cards … in the fixed
+ * order"). If an admin ever makes two packages of one kind, the one with the
+ * lower sort order holds the card; the other stays reachable by its own URL.
+ */
+export function corePackages(packages: FoodPackage[]): FoodPackage[] {
+  return CORE_CATEGORIES.flatMap((category) => {
+    const first = packages
+      .filter((p) => p.category === category)
+      .sort((a, b) => a.sortOrder - b.sortOrder)[0];
+    return first ? [first] : [];
+  });
+}
+
+export function occasionalPackages(packages: FoodPackage[]): FoodPackage[] {
+  return packages
+    .filter((p) => p.category === "occasional")
+    .sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
+/**
+ * What a card needs — no item list, no description. Cards are rendered for
+ * every package on every listing, so this keeps ~150 item rows out of the
+ * page's serialized props.
+ */
+export type CardPackage = Omit<FoodPackage, "items" | "description" | "deliveryNote" | "bestBeforeNote">;
+
+export function toCardPackage(pkg: FoodPackage): CardPackage {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { items, description, deliveryNote, bestBeforeNote, ...card } = pkg;
+  return card;
+}
+
+/** `?size=` value for an option — its label, kebab-cased ("single", "student"). */
+export function sizeParam(label: string): string {
+  return label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+}
+
+/** Occasional packages always show the gift note box; the rest offer it. */
+export function giftNoteAlwaysShown(pkg: Pick<FoodPackage, "category">): boolean {
+  return pkg.category === "occasional";
+}
+
+export const GIFT_NOTE_MAX = 300;
+
+/** The cart line id for a package size — merges repeat adds into one line. */
+export function packageLineId(packageId: string, optionId: string): string {
+  return `pkg:${packageId}:${optionId}`;
+}
+
+/** A cart line for a package size. Prices here are display-only: the server re-prices at checkout. */
+export function toPackageCartItem(
+  pkg: FoodPackage,
+  option: PackageOption,
+  opts: { quantity?: number; giftNote?: string } = {}
+): CartItem {
+  return {
+    id: packageLineId(pkg.id, option.id),
+    type: "package",
+    shopId: "",
+    shopName: SELLER_NAME,
+    name: pkg.name,
+    price: option.priceNgn ?? 0,
+    quantity: Math.max(1, Math.min(20, opts.quantity ?? 1)),
+    image: pkg.imageUrl ?? undefined,
+    packageId: pkg.id,
+    optionId: option.id,
+    optionLabel: option.label,
+    packageSlug: pkg.slug,
+    packageCategory: pkg.category,
+    giftNote: opts.giftNote?.trim().slice(0, GIFT_NOTE_MAX) || undefined,
+  };
+}

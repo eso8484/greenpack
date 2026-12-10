@@ -15,6 +15,8 @@ interface OrderItem {
   name: string;
   quantity: number;
   price?: number;
+  option_label?: string | null;
+  gift_note?: string | null;
 }
 
 interface CustomerInfoPayload {
@@ -374,7 +376,10 @@ export default function ProfilePage() {
                   (sum, item) => sum + (Number(item.quantity) || 0),
                   0
                 );
-                const firstItemName = order.order_items?.[0]?.name || "Order items";
+                const first = order.order_items?.[0];
+                const firstItemName = first
+                  ? `${first.name}${first.option_label ? ` · ${first.option_label}` : ""}`
+                  : "Order items";
 
                 return (
                 <Card key={order.id} className="p-6">

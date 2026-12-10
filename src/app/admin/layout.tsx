@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import type { Metadata } from "next";
 import AdminShell from "@/components/admin/AdminShell";
+import { isFoodstuffOnly } from "@/lib/storefront-mode";
 
 export const metadata: Metadata = {
-  title: "Admin Console - GreenPack",
+  title: "Admin Console · Green Pack Delight",
 };
 
 /**
@@ -18,5 +19,5 @@ export const metadata: Metadata = {
  * applies uniformly to all four pages.
  */
 export default function AdminLayout({ children }: { children: ReactNode }) {
-  return <AdminShell>{children}</AdminShell>;
+  return <AdminShell foodstuffOnly={isFoodstuffOnly()}>{children}</AdminShell>;
 }

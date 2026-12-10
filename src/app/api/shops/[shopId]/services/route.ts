@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { shopIsPublic } from "@/lib/catalog-visibility";
 import { z } from "zod";
 
 const ServiceSchema = z.object({
@@ -20,6 +21,9 @@ export async function GET(
 ) {
   try {
     const { shopId } = await params;
+    if (!(await shopIsPublic(shopId))) {
+      return NextResponse.json({ success: false, error: "Shop not found" }, { status: 404 });
+    }
     const supabase = await createClient();
 
     const { data, error } = await supabase

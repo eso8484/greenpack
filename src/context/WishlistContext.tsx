@@ -1,14 +1,23 @@
 "use client";
 
 import { createContext, useReducer, useEffect, ReactNode } from "react";
-import { Shop, Product } from "@/types";
+import { Shop, Product, FoodPackage } from "@/types";
 
-export type WishlistItemType = "shop" | "product";
+export type WishlistItemType = "shop" | "product" | "package";
+
+/**
+ * What a saved package remembers. Only a snapshot for display — the wishlist
+ * page re-reads the live catalogue and drops anything no longer public.
+ */
+export type WishlistPackage = Pick<
+  FoodPackage,
+  "id" | "slug" | "name" | "category" | "occasion" | "shortPromise" | "imageUrl"
+>;
 
 export interface WishlistItem {
   id: string;
   type: WishlistItemType;
-  data: Shop | Product;
+  data: Shop | Product | WishlistPackage;
   addedAt: string;
 }
 

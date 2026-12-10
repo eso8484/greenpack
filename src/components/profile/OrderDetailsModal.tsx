@@ -10,6 +10,9 @@ export interface OrderDetailItem {
   quantity: number;
   /** Canonical unit price, recomputed server-side when the order was created. */
   price?: number;
+  /** Package lines: the size and the card message, as ordered. */
+  option_label?: string | null;
+  gift_note?: string | null;
 }
 
 export interface OrderDetailOrder {
@@ -142,18 +145,28 @@ export default function OrderDetailsModal({
             ) : (
               <ul className="space-y-3">
                 {items.map((item, index) => (
-                  <li key={`${item.name}-${index}`} className={rowClass}>
-                    <span className="text-gray-700 dark:text-gray-300">
-                      {item.name}
-                      <span className="text-gray-400 dark:text-gray-500">
-                        {" "}
-                        &times;{item.quantity}
+                  <li key={`${item.name}-${index}`}>
+                    <div className={rowClass}>
+                      <span className="text-gray-700 dark:text-gray-300">
+                        {item.name}
+                        {item.option_label && (
+                          <span className="text-gray-500 dark:text-gray-400"> · {item.option_label}</span>
+                        )}
+                        <span className="text-gray-400 dark:text-gray-500">
+                          {" "}
+                          &times;{item.quantity}
+                        </span>
                       </span>
-                    </span>
-                    {typeof item.price === "number" && (
-                      <span className="font-medium text-gray-900 dark:text-white whitespace-nowrap">
-                        {formatPrice(item.price * (Number(item.quantity) || 0))}
-                      </span>
+                      {typeof item.price === "number" && (
+                        <span className="font-medium text-gray-900 dark:text-white whitespace-nowrap">
+                          {formatPrice(item.price * (Number(item.quantity) || 0))}
+                        </span>
+                      )}
+                    </div>
+                    {item.gift_note && (
+                      <p className="mt-1 text-xs italic text-gray-500 dark:text-gray-400">
+                        Gift note: &ldquo;{item.gift_note}&rdquo;
+                      </p>
                     )}
                   </li>
                 ))}

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isFoodstuffOnly, VENDOR_PORTAL_CLOSED_MESSAGE } from "@/lib/storefront-mode";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { generateNumericOtp } from "@/lib/security";
 import { rateLimit, clientIp, tooManyRequests } from "@/lib/rate-limit";
@@ -68,6 +69,12 @@ export async function POST(request: Request) {
     const role: RegistrationRole = ROLES.includes(body.role as RegistrationRole)
       ? (body.role as RegistrationRole)
       : "customer";
+
+    // Vendor sign-up is closed while Green Pack Delight is the only seller —
+    // refused before a code is generated, so it costs no mail.
+    if (role === "vendor" && isFoodstuffOnly()) {
+      return NextResponse.json({ success: false, error: VENDOR_PORTAL_CLOSED_MESSAGE }, { status: 403 });
+    }
 
     // ─── The pre-OTP gate ───────────────────────────────────────────────────
     const supabase = createAdminClient();

@@ -6,25 +6,35 @@ import { useSearchParams } from "next/navigation";
 import CategoryCard from "@/components/help/CategoryCard";
 import FAQAccordion from "@/components/help/FAQAccordion";
 import EmptyState from "@/components/ui/EmptyState";
-import { faqCategories, faqItems } from "@/lib/data/faqs";
+import Link from "next/link";
+import { faqCategories as packageFaqCategories, faqItems as packageFaqItems } from "@/lib/data/faqs";
+import { marketplaceFaqCategories, marketplaceFaqItems } from "@/lib/data/faqs-marketplace";
 import { SUPPORT_EMAIL, WHATSAPP_DISPLAY, whatsappUrl } from "@/lib/constants";
 import { FAQCategory } from "@/types";
+import { useStorefrontMode } from "@/components/providers/StorefrontModeProvider";
 
-const quickActions = [
+// Only actions the site can actually do. (This page used to offer "Manage
+// returns", which has no feature behind it.)
+type QuickAction =
+  | { title: string; description: string; href: string }
+  | { title: string; description: string; category: string }
+  | { title: string; description: string; openChat: true };
+
+const quickActions: QuickAction[] = [
   {
-    title: "Track my delivery",
-    description:
-      "Get real-time rider updates and estimated arrival windows for active orders.",
+    title: "Track my order",
+    description: "See every order, its packages, sizes and status in your account.",
+    href: "/profile",
   },
   {
-    title: "Manage returns",
-    description:
-      "Start a return request and monitor pickup and refund progress in one place.",
+    title: "Delivery & fees",
+    description: "Abuja only, priced by distance from our hub — see exactly how it works.",
+    category: "delivery",
   },
   {
-    title: "Contact live agent",
-    description:
-      "Escalate complex issues instantly when you need one-on-one support.",
+    title: "Talk to a person",
+    description: "Chat, email or WhatsApp — a real person picks it up.",
+    openChat: true,
   },
 ];
 
@@ -36,13 +46,17 @@ const supportChannels = [
   {
     label: "WhatsApp",
     value: WHATSAPP_DISPLAY,
-    href: whatsappUrl("Hi GreenPack, I need help."),
+    href: whatsappUrl("Hi Green Pack Delight, I need help."),
     external: true,
   },
 ];
 
 export default function HelpCenterPage() {
   const searchParams = useSearchParams();
+  // Package FAQs for the food store; the marketplace's own set when it is back.
+  const { foodstuffOnly } = useStorefrontMode();
+  const faqCategories = foodstuffOnly ? packageFaqCategories : marketplaceFaqCategories;
+  const faqItems = foodstuffOnly ? packageFaqItems : marketplaceFaqItems;
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<FAQCategory | null>(
     null
@@ -77,7 +91,7 @@ export default function HelpCenterPage() {
     }
 
     return filtered;
-  }, [searchQuery, selectedCategory]);
+  }, [searchQuery, selectedCategory, faqItems]);
 
   const handleCategoryClick = (category: FAQCategory) => {
     setSelectedCategory(category);
@@ -90,24 +104,31 @@ export default function HelpCenterPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f9fafb] dark:bg-gray-900">
+    <div className="min-h-screen bg-ivory dark:bg-forest-950">
       {/* Hero Section */}
-      <div className="relative overflow-hidden border-b border-gray-200 dark:border-gray-800 bg-gradient-to-b from-green-50 via-white to-white dark:from-gray-900 dark:via-gray-900 dark:to-gray-900">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(220,252,231,0.55),transparent_62%)] dark:bg-none" />
+      <div className="relative overflow-hidden bg-forest text-ivory">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              "radial-gradient(55% 75% at 85% 15%, rgba(201,162,75,0.16), transparent 60%), radial-gradient(45% 60% at 5% 95%, rgba(85,150,121,0.28), transparent 65%)",
+          }}
+        />
         <div className="relative max-w-5xl mx-auto px-4 py-12 md:py-16 text-center">
           <motion.div
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5 }}
           >
-            <div className="inline-flex items-center rounded-full border border-green-200 bg-green-50/60 px-3 py-1 text-xs font-semibold uppercase tracking-[0.14em] text-green-800 dark:border-green-800/50 dark:bg-green-900/20 dark:text-green-200">
-              GreenPack Support
-            </div>
-            <h1 className="mt-4 text-3xl md:text-5xl font-bold text-gray-900 dark:text-white mb-4">
-              How can we help you today?
+            <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-gold">
+              Green Pack Delight help
+            </p>
+            <h1 className="mt-4 font-display text-4xl md:text-5xl text-ivory mb-4">
+              How can we help?
             </h1>
-            <p className="text-gray-600 dark:text-gray-400 mb-8 text-lg md:text-xl max-w-3xl mx-auto">
-              Search guides, track your orders, and connect with support in minutes.
+            <p className="text-ivory/80 mb-8 text-lg max-w-2xl mx-auto">
+              Packages, delivery, payment and gifts — answered. Or talk to us directly.
             </p>
 
             {/* Search Bar */}
@@ -129,8 +150,8 @@ export default function HelpCenterPage() {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Try: refund timeline, delivery issue, account verification"
-                className="w-full pl-12 pr-4 py-4 rounded-xl border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:border-green-500 focus:outline-none focus:ring-2 focus:ring-green-200 dark:focus:ring-green-900 transition-colors shadow-sm text-lg"
+                placeholder="Try: delivery fee, gift note, what's in the Family package"
+                className="w-full pl-12 pr-4 py-4 rounded-full border-0 bg-ivory-50 text-ink placeholder:text-ink-muted/70 focus:outline-none focus:ring-2 focus:ring-gold/60 shadow-lift text-base md:text-lg dark:bg-forest-900 dark:text-ivory"
               />
             </div>
           </motion.div>
@@ -147,19 +168,44 @@ export default function HelpCenterPage() {
             className="mb-10"
           >
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {quickActions.map((action) => (
-                <div
-                  key={action.title}
-                  className="rounded-2xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-5 shadow-sm"
-                >
-                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
-                    {action.title}
-                  </h3>
-                  <p className="text-sm text-gray-600 dark:text-gray-400 leading-relaxed">
-                    {action.description}
-                  </p>
-                </div>
-              ))}
+              {quickActions.map((action) => {
+                const body = (
+                  <>
+                    <h3 className="font-display text-xl text-forest dark:text-ivory mb-2">
+                      {action.title}
+                    </h3>
+                    <p className="text-sm text-ink-muted dark:text-ivory/65 leading-relaxed">
+                      {action.description}
+                    </p>
+                  </>
+                );
+                const cardClass =
+                  "block w-full text-left rounded-xl bg-ivory-50 p-5 shadow-soft ring-1 ring-forest/[0.06] transition hover:-translate-y-0.5 hover:shadow-lift dark:bg-forest-900 dark:ring-white/[0.06]";
+                if ("href" in action) {
+                  return (
+                    <Link key={action.title} href={action.href} className={cardClass}>
+                      {body}
+                    </Link>
+                  );
+                }
+                return (
+                  <button
+                    key={action.title}
+                    type="button"
+                    className={cardClass}
+                    onClick={() => {
+                      if ("openChat" in action) {
+                        window.dispatchEvent(new Event("greenpack:open-support"));
+                      } else {
+                        const category = faqCategories.find((c) => c.id === action.category);
+                        if (category) handleCategoryClick(category);
+                      }
+                    }}
+                  >
+                    {body}
+                  </button>
+                );
+              })}
             </div>
           </motion.section>
         )}
@@ -170,7 +216,7 @@ export default function HelpCenterPage() {
             initial={{ opacity: 0, x: -20 }}
             animate={{ opacity: 1, x: 0 }}
             onClick={handleBack}
-            className="flex items-center gap-2 text-green-600 dark:text-green-400 hover:text-green-700 dark:hover:text-green-300 mb-6 font-medium transition-colors"
+            className="flex items-center gap-2 text-forest dark:text-ivory hover:underline underline-offset-4 mb-6 font-medium transition-colors"
           >
             <svg
               className="w-5 h-5"
@@ -192,8 +238,8 @@ export default function HelpCenterPage() {
         {/* Category Selection (when no search and no category selected) */}
         {!searchQuery && !selectedCategory && (
           <div>
-            <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-6">
-              Browse by category
+            <h2 className="font-display text-3xl text-forest dark:text-ivory mb-6">
+              Browse by topic
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {faqCategories.map((category) => (
@@ -237,7 +283,7 @@ export default function HelpCenterPage() {
         {/* Popular Questions (when no search and no category) */}
         {!searchQuery && !selectedCategory && (
           <div className="mt-12">
-            <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-6">
+            <h2 className="font-display text-3xl text-forest dark:text-ivory mb-6">
               Popular questions
             </h2>
             <FAQAccordion items={faqItems.slice(0, 8)} />
@@ -288,7 +334,7 @@ export default function HelpCenterPage() {
             </p>
             <button
               onClick={() => window.dispatchEvent(new Event("greenpack:open-support"))}
-              className="inline-flex items-center gap-2 bg-green-500 text-white font-semibold px-8 py-3 rounded-lg shadow-lg shadow-green-500/20 hover:bg-green-600 transition-colors"
+              className="inline-flex min-h-[48px] items-center gap-2 rounded-full bg-forest px-8 text-ivory font-semibold shadow-sm transition-colors hover:bg-forest-700 dark:bg-ivory dark:text-forest-950"
             >
               <svg
                 className="w-5 h-5"
