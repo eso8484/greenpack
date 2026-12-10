@@ -61,6 +61,12 @@ function orderLines(items: CartItem[]) {
           package_option_id: item.optionId,
           quantity: item.quantity,
           gift_note: item.giftNote?.trim() || undefined,
+          // Only which items changed to how many units: the server re-prices
+          // the box from the database and stores its own snapshot.
+          customisation: item.customisation?.changes.length
+            ? { items: item.customisation.changes.map((c) => ({ item_id: c.itemId, units: c.to })) }
+            : undefined,
+          ai_request_id: item.aiRequestId,
         }
       : {
           shop_id: item.shopId,

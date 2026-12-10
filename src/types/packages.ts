@@ -45,6 +45,67 @@ export interface PackageItem {
   /** Free text, exactly as the owner wrote it — "5 kg", "1 crate (30)". */
   quantityText: string;
   sortOrder: number;
+  /**
+   * The priced item this line is made of (migration 027). A linked line is one
+   * a customer may change — more, less, or none of it. `null` = fixed: always
+   * in the box, never repriced (the gift wrap, anything not yet linked).
+   */
+  catalogueItemId: string | null;
+  /** How many of that item's packs the line holds — 25 × "1 kg". Set with `catalogueItemId`. */
+  units: number | null;
+}
+
+/**
+ * One thing Green Pack Delight stocks, sold by the pack (migration 027). The
+ * owner prices it once in /admin/items; customers then add it to a package or
+ * take it out at that price.
+ */
+export interface CatalogueItem {
+  id: string;
+  name: string;
+  /** What one unit is — "1 kg", "500 ml", "tin", "half crate (15 eggs)". */
+  unitLabel: string;
+  /** Whole naira per unit. `null` = not priced: it cannot be added or changed. */
+  priceNgn: number | null;
+  /** The "What's inside" heading it sits under when added. */
+  groupLabel: string | null;
+  /** Other names shoppers use — "ororo", "elubo", "Indomie". Search and the assistant read them. */
+  aliases: string[];
+  /** Customers may add it, or add more of it. Taking it out only needs a price. */
+  isAddable: boolean;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+/** One changed item in a customised box. `from` 0 = added; `to` 0 = taken out. */
+export interface CustomisationChange {
+  itemId: string;
+  name: string;
+  unitLabel: string;
+  unitPriceNgn: number;
+  /** Units in the package as sold. */
+  from: number;
+  /** Units the customer wants. */
+  to: number;
+}
+
+/**
+ * A customised box, as the server priced it. Stored on the cart line and on the
+ * order line (order_items.customisation), so the packing slip, the emails and
+ * the customer's order history all read the same snapshot.
+ *
+ * Swap pricing: whatever is taken out is credited against whatever is added,
+ * and the box never costs less than the package price.
+ */
+export interface PackageCustomisation {
+  version: 1;
+  changes: CustomisationChange[];
+  /** Value of everything added, at the item prices. */
+  addedNgn: number;
+  /** Value of everything taken out, at the item prices. */
+  removedNgn: number;
+  /** What the box costs on top of the package price — max(0, added − removed). */
+  surchargeNgn: number;
 }
 
 export interface FoodPackage {

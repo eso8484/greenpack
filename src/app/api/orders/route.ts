@@ -6,6 +6,8 @@ import { PURCHASE_REFUSAL_MESSAGE, resolvePurchasableOptions } from "@/lib/packa
 import { quotePackageDelivery } from "@/lib/delivery-hub";
 import { visibleShopCategoryIds } from "@/lib/catalog-visibility";
 import { GIFT_NOTE_MAX } from "@/lib/package-utils";
+import { CUSTOMISE_MAX_CHANGES, CUSTOMISE_MAX_UNITS, describeProblems } from "@/lib/customisation";
+import { existingRequestIds } from "@/lib/ai/ledger";
 import { z } from "zod";
 
 const MarketItemFields = {
@@ -26,7 +28,10 @@ const ServiceItemSchema = z.object({ item_type: z.literal("service"), ...MarketI
 
 /**
  * A package line. Nothing about its price, name or size label is accepted from
- * the browser — only which package, which size, how many, and the card message.
+ * the browser — only which package, which size, how many, the card message,
+ * and (for a customised box) which items changed to how many units. The box is
+ * re-priced here from the database; a change that can't be honoured refuses the
+ * order rather than charging for a different box.
  */
 const PackageItemSchema = z.object({
   item_type: z.literal("package"),
@@ -34,6 +39,19 @@ const PackageItemSchema = z.object({
   package_option_id: z.string().uuid(),
   quantity: z.number().int().positive().max(10),
   gift_note: z.string().max(GIFT_NOTE_MAX).optional(),
+  customisation: z
+    .object({
+      items: z
+        .array(
+          z.object({
+            item_id: z.string().uuid(),
+            units: z.number().int().min(0).max(CUSTOMISE_MAX_UNITS),
+          })
+        )
+        .max(CUSTOMISE_MAX_CHANGES * 2),
+    })
+    .optional(),
+  ai_request_id: z.string().uuid().optional(),
 });
 
 const OrderItemSchema = z.discriminatedUnion("item_type", [
@@ -101,16 +119,29 @@ async function createPackageOrder(
   lines: PackageLine[]
 ) {
   const checks = await resolvePurchasableOptions(
-    lines.map((l) => ({ packageId: l.package_id, optionId: l.package_option_id })),
+    lines.map((l) => ({
+      packageId: l.package_id,
+      optionId: l.package_option_id,
+      customisation: (l.customisation?.items ?? []).map((c) => ({ itemId: c.item_id, units: c.units })),
+    })),
     { requireDatabase: true }
   );
   const refused = checks.find((c) => !c.ok);
   if (refused && !refused.ok) {
     return NextResponse.json(
-      { success: false, reason: refused.reason, error: PURCHASE_REFUSAL_MESSAGE[refused.reason] },
+      {
+        success: false,
+        reason: refused.reason,
+        error: describeProblems(refused.problems) ?? PURCHASE_REFUSAL_MESSAGE[refused.reason],
+      },
       { status: refused.reason === "catalogue_unavailable" ? 503 : 409 }
     );
   }
+
+  // Which recommendation each line came from — kept only if it is a real one.
+  const knownRequests = await existingRequestIds(
+    lines.map((l) => l.ai_request_id).filter((id): id is string => Boolean(id))
+  );
 
   const { lat, lng } = input.customer_info;
   if (typeof lat !== "number" || typeof lng !== "number" || !input.customer_info.address?.trim()) {
@@ -135,10 +166,16 @@ async function createPackageOrder(
       package_option_id: check.option.id,
       name: check.pkg.name,
       option_label: check.option.label,
-      price: check.option.priceNgn as number,
+      // The box price: the size's price plus what the changes add (swap
+      // pricing never takes it below the size's price).
+      price: (check.option.priceNgn as number) + (check.customisation?.surchargeNgn ?? 0),
       quantity: line.quantity,
       image: check.pkg.imageUrl,
       gift_note: line.gift_note?.trim() || null,
+      // Sent only when set, so a plain package order still writes against a
+      // database without migration 027's columns.
+      ...(check.customisation ? { customisation: check.customisation } : {}),
+      ...(line.ai_request_id && knownRequests.has(line.ai_request_id) ? { ai_request_id: line.ai_request_id } : {}),
     };
   });
 

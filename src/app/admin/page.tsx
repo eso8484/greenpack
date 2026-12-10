@@ -22,6 +22,20 @@ const STORE = [
       "Add, edit and hide packages. Set the sizes and naira prices, the photo, and the item list for each size.",
   },
   {
+    href: "/admin/items",
+    icon: "sell",
+    title: "Items & prices",
+    description:
+      "Price each item per unit so customers can change what's in a package — and switch customising on or off.",
+  },
+  {
+    href: "/admin/assistant",
+    icon: "auto_awesome",
+    title: "Shopping assistant",
+    description:
+      "Turn “Help me choose” on or off, and see how many shoppers it helped, how many bought, and what they asked for that we don't stock.",
+  },
+  {
     href: "/admin/categories",
     icon: "toggle_on",
     title: "Categories",

@@ -13,6 +13,7 @@ interface AdminOrderLine {
   quantity: number;
   price: number;
   gift_note: string | null;
+  customisation?: { changes: unknown[] } | null;
 }
 
 interface AdminOrder {
@@ -158,6 +159,12 @@ export default function AdminOrdersPage() {
                     <span className="font-medium text-gray-900 dark:text-white">{line.name}</span>
                     {line.option_label && <span className="text-gray-500"> · {line.option_label}</span>}
                     <span className="text-gray-500"> × {line.quantity}</span>
+                    {(line.customisation?.changes.length ?? 0) > 0 && (
+                      <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900 dark:bg-amber-900/40 dark:text-amber-200">
+                        Customised · {line.customisation!.changes.length}{" "}
+                        {line.customisation!.changes.length === 1 ? "change" : "changes"}
+                      </span>
+                    )}
                     {line.gift_note && (
                       <p className="mt-1 rounded-md border-l-2 border-gold bg-ivory px-3 py-1.5 text-sm italic text-forest dark:bg-gray-900 dark:text-gold-100">
                         Card: &ldquo;{line.gift_note}&rdquo;

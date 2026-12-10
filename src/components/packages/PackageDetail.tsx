@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import type { CartItem, FoodPackage } from "@/types";
+import type { CartItem, CatalogueItem, FoodPackage, PackageItem } from "@/types";
 import { useCart } from "@/hooks/useCart";
 import { useWishlist } from "@/hooks/useWishlist";
 import {
@@ -16,31 +18,64 @@ import {
   itemGroupsForOption,
   sizeParam,
 } from "@/lib/package-utils";
+import {
+  CUSTOMISE_MAX_UNITS,
+  addableItems,
+  baseUnitsByItem,
+  priceCustomisation,
+} from "@/lib/customisation";
+import { formatUnits } from "@/lib/units";
 import { SELLER_NAME } from "@/lib/storefront-mode";
+import { ASSISTANT_DRAFT_KEY, type AssistantDraft } from "@/lib/assistant-draft";
 import PackageVisual from "./PackageVisual";
 import SizeToggle from "./SizeToggle";
+import ItemPicker from "./ItemPicker";
 import {
   IconArrowRight,
   IconCalendar,
   IconCheckBadge,
   IconGift,
   IconHeart,
+  IconMinus,
+  IconPencil,
+  IconPlus,
   IconSpinner,
+  IconTrash,
   IconTruck,
+  IconUndo,
 } from "./icons";
 import { btnPrimary, btnSecondary, eyebrow, inputBase } from "./styles";
 
+// The gift-note writer only ships when the assistant is on.
+const GiftNoteHelper = dynamic(() => import("@/components/assistant/GiftNoteHelper"), { ssr: false });
+
 type Stage = "idle" | "adding" | "added";
+
 
 export default function PackageDetail({
   pkg,
   initialSize,
+  catalogue,
+  customisationEnabled,
+  assistantOn = false,
+  editLineId,
+  fromAssistant = false,
 }: {
   pkg: FoodPackage;
   /** `?size=` from the card's toggle — "single", "student". */
   initialSize?: string;
+  /** Priced, active items — what can be added, and what a linked line is worth. */
+  catalogue: CatalogueItem[];
+  customisationEnabled: boolean;
+  /** The shopping assistant is on (gift-note writer). */
+  assistantOn?: boolean;
+  /** `?edit=` — the cart line being edited ("Edit this box" in the cart). */
+  editLineId?: string;
+  /** `?draft=1` — a box suggested by "Help me choose". */
+  fromAssistant?: boolean;
 }) {
-  const { addItem } = useCart();
+  const router = useRouter();
+  const { addItem, replaceItem, items: cartItems, hydrated } = useCart();
   const { isInWishlist, toggleWishlist } = useWishlist();
 
   const options = pkg.options;
@@ -59,11 +94,102 @@ export default function PackageDetail({
   const [giftNote, setGiftNote] = useState("");
   const [stage, setStage] = useState<Stage>("idle");
 
+  // ── Customisation ─────────────────────────────────────────────────────────
+  /** Units wanted per item, for every item the shopper has touched. */
+  const [wanted, setWanted] = useState<Record<string, number>>({});
+  const [editing, setEditing] = useState(false);
+  const [editingLine, setEditingLine] = useState<string | null>(null);
+  const [aiRequestId, setAiRequestId] = useState<string | undefined>(undefined);
+  const [announce, setAnnounce] = useState("");
+  const insideRef = useRef<HTMLElement>(null);
+
+  const byId = useMemo(() => new Map(catalogue.map((c) => [c.id, c])), [catalogue]);
+  const base = useMemo(() => baseUnitsByItem(pkg, option?.id ?? ""), [pkg, option?.id]);
+  const addable = useMemo(() => addableItems(catalogue), [catalogue]);
+
+  const request = useMemo(
+    () => Object.entries(wanted).map(([itemId, units]) => ({ itemId, units })),
+    [wanted]
+  );
+  // The same arithmetic the server will run; the server's answer is the one charged.
+  const preview = useMemo(() => {
+    if (!option || request.length === 0) return null;
+    const result = priceCustomisation({ pkg, optionId: option.id, catalogue, request, lenient: true });
+    return result.ok ? result.customisation : null;
+  }, [pkg, option, catalogue, request]);
+
+  const changeable = (line: PackageItem) =>
+    Boolean(customisationEnabled && line.catalogueItemId && line.units && byId.has(line.catalogueItemId));
+  const canCustomise =
+    customisationEnabled &&
+    purchasable &&
+    (addable.length > 0 || [...base.keys()].some((id) => byId.has(id)));
+
+  const unitsOf = (itemId: string) => wanted[itemId] ?? base.get(itemId) ?? 0;
+  const setUnits = (itemId: string, units: number) => {
+    const next = Math.max(0, Math.min(CUSTOMISE_MAX_UNITS, units));
+    setStage("idle");
+    setWanted((w) => {
+      const copy = { ...w };
+      if (next === (base.get(itemId) ?? 0)) delete copy[itemId];
+      else copy[itemId] = next;
+      return copy;
+    });
+  };
+  const resetChanges = () => {
+    setWanted({});
+    setStage("idle");
+    setAnnounce("Your box is back to the package as it comes.");
+  };
+
   const groups = useMemo(() => itemGroupsForOption(pkg, option?.id ?? null), [pkg, option?.id]);
   const lineCount = groups.reduce((sum, g) => sum + g.items.length, 0);
+  const addedIds = Object.keys(wanted).filter((id) => !base.has(id) && (wanted[id] ?? 0) > 0);
   const saved = isInWishlist(pkg.id, "package");
 
+  // A box suggested by the assistant, handed over through sessionStorage.
+  useEffect(() => {
+    if (!fromAssistant) return;
+    try {
+      const raw = sessionStorage.getItem(ASSISTANT_DRAFT_KEY);
+      if (!raw) return;
+      const draft = JSON.parse(raw) as AssistantDraft;
+      if (draft.packageId !== pkg.id) return;
+      sessionStorage.removeItem(ASSISTANT_DRAFT_KEY);
+      if (options.some((o) => o.id === draft.optionId)) setOptionId(draft.optionId);
+      setWanted(Object.fromEntries(draft.changes.map((c) => [c.itemId, c.units])));
+      setAiRequestId(draft.aiRequestId);
+      if (draft.changes.length > 0) setEditing(true);
+    } catch {
+      /* storage unavailable — the page still works as a plain package */
+    }
+    // Run once, on arrival.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // "Edit this box" from the cart: load that line once the cart is restored.
+  const loadedEdit = useRef(false);
+  useEffect(() => {
+    if (!editLineId || !hydrated || loadedEdit.current) return;
+    loadedEdit.current = true;
+    const line = cartItems.find((i) => i.id === editLineId);
+    if (!line || line.packageId !== pkg.id) return;
+    if (line.optionId && options.some((o) => o.id === line.optionId)) setOptionId(line.optionId);
+    setWanted(Object.fromEntries((line.customisation?.changes ?? []).map((c) => [c.itemId, c.to])));
+    if (line.giftNote) {
+      setGiftOpen(true);
+      setGiftNote(line.giftNote);
+    }
+    setAiRequestId(line.aiRequestId);
+    setEditingLine(line.id);
+    setEditing(true);
+    requestAnimationFrame(() => insideRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }, [editLineId, hydrated, cartItems, pkg.id, options]);
+
   const changeSize = (id: string) => {
+    if (id === optionId) return;
+    if (Object.keys(wanted).length > 0) toast.message("Your changes were cleared for the new size.");
+    setWanted({});
     setOptionId(id);
     setStage("idle");
     const next = options.find((o) => o.id === id);
@@ -87,6 +213,10 @@ export default function PackageDetail({
           option_id: option.id,
           quantity: 1,
           gift_note: giftOpen && giftNote.trim() ? giftNote.trim() : undefined,
+          customisation: request.length
+            ? { items: request.map((r) => ({ item_id: r.itemId, units: r.units })) }
+            : undefined,
+          ai_request_id: aiRequestId,
         }),
       });
       const json = (await res.json().catch(() => null)) as
@@ -94,6 +224,12 @@ export default function PackageDetail({
         | null;
       if (!res.ok || !json?.success || !json.data?.item) {
         throw new Error(json?.error || "We couldn't add this package. Please try again.");
+      }
+      if (editingLine) {
+        replaceItem(editingLine, json.data.item);
+        toast.success("Your box is updated");
+        router.push("/cart");
+        return;
       }
       addItem(json.data.item);
       setStage("added");
@@ -118,7 +254,14 @@ export default function PackageDetail({
     });
   };
 
-  const priceLabel = option?.priceNgn ? formatNaira(option.priceNgn) : null;
+  const total = option?.priceNgn ? option.priceNgn + (preview?.surchargeNgn ?? 0) : null;
+  const priceLabel = total ? formatNaira(total) : null;
+  const changeCount = preview?.changes.length ?? 0;
+
+  const startEditing = () => {
+    setEditing(true);
+    requestAnimationFrame(() => insideRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
 
   const addButton = (extra = "") =>
     stage === "added" ? (
@@ -135,15 +278,107 @@ export default function PackageDetail({
       >
         {stage === "adding" ? (
           <>
-            <IconSpinner className="h-4 w-4" /> Adding…
+            <IconSpinner className="h-4 w-4" /> {editingLine ? "Updating…" : "Adding…"}
           </>
-        ) : purchasable ? (
-          "Add to cart"
-        ) : (
+        ) : !purchasable ? (
           "Coming soon"
+        ) : editingLine ? (
+          "Update box in cart"
+        ) : (
+          "Add to cart"
         )}
       </button>
     );
+
+  /** One line of "What's inside", with controls while editing. */
+  const renderLine = (line: PackageItem, seen: Set<string>) => {
+    const itemId = line.catalogueItemId;
+    const controllable = changeable(line) && itemId !== null && !seen.has(itemId);
+    if (itemId) seen.add(itemId);
+    const item = itemId ? byId.get(itemId) : undefined;
+    const from = itemId ? base.get(itemId) ?? 0 : 0;
+    const now = itemId && controllable ? unitsOf(itemId) : from;
+    const changed = controllable && now !== from;
+    const removed = changed && now === 0;
+    const qty = changed && item ? (removed ? "Taken out" : formatUnits(now, item.unitLabel)) : line.quantityText;
+
+    // Editing: one compact row — name (and what it usually is), then the control.
+    if (editing) {
+      return (
+        <li key={line.id} className="flex min-h-[44px] items-center gap-3 text-[15px]">
+          <div className="min-w-0 flex-1">
+            <p className={removed ? "text-ink-muted line-through dark:text-ivory/45" : "text-ink-soft dark:text-ivory/85"}>
+              {line.itemName}
+            </p>
+            {changed && (
+              <p className="text-[11px] text-gold-700 dark:text-gold">
+                {removed ? "Taken out" : "Changed"} · usually {line.quantityText}
+              </p>
+            )}
+            {!controllable && line.quantityText && (
+              <p className="text-[11px] text-ink-muted dark:text-ivory/50">{line.quantityText} · always included</p>
+            )}
+          </div>
+          {controllable && item ? (
+            removed ? (
+              <button
+                type="button"
+                onClick={() => setUnits(item.id, from)}
+                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-forest ring-1 ring-forest/15 hover:bg-forest/[0.05] dark:text-gold dark:ring-white/15 dark:hover:bg-ivory/5"
+              >
+                <IconUndo className="h-3.5 w-3.5" /> Put it back
+              </button>
+            ) : (
+              <div className="flex shrink-0 items-center gap-1">
+                <Stepper
+                  label={item.name}
+                  units={now}
+                  unitLabel={item.unitLabel}
+                  canAdd={item.isAddable}
+                  highlight={changed}
+                  onChange={(u) => setUnits(item.id, u)}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnits(item.id, 0);
+                    setAnnounce(`${item.name} taken out.`);
+                  }}
+                  aria-label={`Take ${item.name} out`}
+                  className="grid h-9 w-9 place-items-center rounded-full text-ink-muted hover:bg-red-50 hover:text-red-700 dark:text-ivory/50 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+                >
+                  <IconTrash className="h-4 w-4" />
+                </button>
+              </div>
+            )
+          ) : null}
+        </li>
+      );
+    }
+
+    return (
+      <li key={line.id} className="flex items-baseline gap-3 text-[15px]">
+        <span className={`min-w-0 ${removed ? "text-ink-muted line-through dark:text-ivory/45" : "text-ink-soft dark:text-ivory/85"}`}>
+          {line.itemName}
+        </span>
+        {(qty || changed) && (
+          <>
+            <span
+              aria-hidden
+              className="min-w-[1.5rem] flex-1 translate-y-[-3px] border-b border-dotted border-forest/25 dark:border-ivory/20"
+            />
+            <span
+              className={`shrink-0 text-right font-medium tabular-nums ${
+                changed ? "text-gold-700 dark:text-gold" : "text-forest dark:text-ivory"
+              }`}
+            >
+              {qty}
+            </span>
+          </>
+        )}
+      </li>
+    );
+  };
 
   return (
     <>
@@ -226,10 +461,37 @@ export default function PackageDetail({
                   <p className="text-xl italic text-ink-muted dark:text-ivory/60">Price coming soon</p>
                 )}
                 <p className="mt-1 text-sm text-ink-muted dark:text-ivory/60">
-                  {option?.serves ? `${option.serves} · ` : ""}Delivery calculated at checkout
+                  {changeCount > 0
+                    ? `Customised · ${changeCount} ${changeCount === 1 ? "change" : "changes"} · `
+                    : option?.serves
+                      ? `${option.serves} · `
+                      : ""}
+                  Delivery calculated at checkout
                 </p>
               </div>
             </div>
+
+            {canCustomise && (
+              <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+                <button
+                  type="button"
+                  onClick={startEditing}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-forest/20 px-5 text-sm font-semibold text-forest transition-colors hover:border-forest/40 hover:bg-forest/[0.04] dark:border-ivory/25 dark:text-ivory dark:hover:bg-ivory/5"
+                >
+                  <IconPencil className="h-4 w-4" />
+                  {changeCount > 0 ? "Keep changing what's inside" : "Change what's inside"}
+                </button>
+                {changeCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={resetChanges}
+                    className="min-h-[44px] text-sm font-medium text-ink-muted underline-offset-4 hover:text-forest hover:underline dark:text-ivory/60 dark:hover:text-ivory"
+                  >
+                    Undo all changes
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Gift note: always open on Occasional, a choice elsewhere (§3). */}
             <div className="mt-6 rounded-xl border border-forest/10 bg-ivory-50 p-4 dark:border-white/10 dark:bg-forest-900">
@@ -272,9 +534,20 @@ export default function PackageDetail({
                     }
                     className={`${inputBase} min-h-[88px] resize-none py-3 leading-relaxed`}
                   />
-                  <p className="mt-1.5 text-right text-xs tabular-nums text-ink-muted dark:text-ivory/50">
-                    {giftNote.length}/{GIFT_NOTE_MAX}
-                  </p>
+                  <div className="mt-1.5 flex items-center justify-between gap-3">
+                    {assistantOn ? (
+                      <GiftNoteHelper
+                        packageId={pkg.id}
+                        occasion={pkg.occasion}
+                        onUse={(note) => setGiftNote(note.slice(0, GIFT_NOTE_MAX))}
+                      />
+                    ) : (
+                      <span />
+                    )}
+                    <p className="text-right text-xs tabular-nums text-ink-muted dark:text-ivory/50">
+                      {giftNote.length}/{GIFT_NOTE_MAX}
+                    </p>
+                  </div>
                 </div>
               )}
             </div>
@@ -327,10 +600,12 @@ export default function PackageDetail({
         </div>
 
         {/* What's inside (§3) — a plain list, item and quantity, under headings. */}
-        <section aria-labelledby="inside-heading" className="mt-14 md:mt-20">
+        <section ref={insideRef} aria-labelledby="inside-heading" className="mt-14 scroll-mt-24 md:mt-20">
           <div className="flex flex-wrap items-end justify-between gap-3 border-b border-forest/10 pb-4 dark:border-white/10">
             <div>
-              <p className={eyebrow}>{multi && option ? `${option.label} size` : "The contents"}</p>
+              <p className={eyebrow}>
+                {changeCount > 0 ? "Your box" : multi && option ? `${option.label} size` : "The contents"}
+              </p>
               <h2
                 id="inside-heading"
                 className="mt-2 font-display text-3xl text-forest dark:text-ivory md:text-4xl"
@@ -338,48 +613,137 @@ export default function PackageDetail({
                 What&apos;s inside
               </h2>
             </div>
-            <p className="text-sm text-ink-muted dark:text-ivory/60">
-              {lineCount} {lineCount === 1 ? "item" : "items"}
-              {option?.serves ? ` · ${option.serves}` : ""}
-            </p>
+            <div className="flex items-center gap-3">
+              <p className="text-sm text-ink-muted dark:text-ivory/60">
+                {lineCount + addedIds.length} {lineCount + addedIds.length === 1 ? "item" : "items"}
+                {option?.serves ? ` · ${option.serves}` : ""}
+              </p>
+              {canCustomise && (
+                <button
+                  type="button"
+                  onClick={() => setEditing((e) => !e)}
+                  aria-pressed={editing}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full bg-forest px-4 text-sm font-semibold text-ivory transition-colors hover:bg-forest-700 dark:bg-ivory dark:text-forest-950"
+                >
+                  {editing ? (
+                    "Done"
+                  ) : (
+                    <>
+                      <IconPencil className="h-4 w-4" /> Change
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
           </div>
 
-          {lineCount === 0 ? (
+          <p className="sr-only" aria-live="polite">
+            {announce}
+          </p>
+
+          {editing && (
+            <div className="mt-6 grid grid-cols-1 gap-x-8 gap-y-4 rounded-xl bg-ivory-50 p-4 ring-1 ring-forest/[0.08] dark:bg-forest-900 dark:ring-white/[0.08] md:grid-cols-[1fr_auto] md:p-5">
+              <ItemPicker
+                items={addable}
+                unitsInBox={unitsOf}
+                onPick={(item) => {
+                  const next = Math.min(CUSTOMISE_MAX_UNITS, unitsOf(item.id) + 1);
+                  setUnits(item.id, next);
+                  setAnnounce(`${item.name}: ${formatUnits(next, item.unitLabel)} in your box.`);
+                  toast.success(`${item.name} added`, { description: `${formatUnits(next, item.unitLabel)} in your box` });
+                }}
+              />
+              <PriceBreakdown
+                base={option?.priceNgn ?? null}
+                added={preview?.addedNgn ?? 0}
+                removed={preview?.removedNgn ?? 0}
+                total={total}
+              />
+              <p className="text-xs leading-relaxed text-ink-muted dark:text-ivory/55 md:col-span-2">
+                Use + and − on any item with a price, take things out, or add more from the list. What you take out
+                pays for what you add — and your box never costs less than the package.
+              </p>
+            </div>
+          )}
+
+          {lineCount === 0 && addedIds.length === 0 ? (
             <p className="py-8 text-ink-muted dark:text-ivory/60">
               The contents of this package are being finalised.
             </p>
           ) : (
             <div className="mt-8 grid grid-cols-1 gap-x-14 gap-y-10 md:grid-cols-2">
-              {groups.map((group) => (
-                <div key={group.label}>
-                  <h3 className="font-display text-xl text-forest dark:text-ivory">{group.label}</h3>
+              {(() => {
+                const seen = new Set<string>();
+                return groups.map((group) => (
+                  <div key={group.label}>
+                    <h3 className="font-display text-xl text-forest dark:text-ivory">{group.label}</h3>
+                    <div aria-hidden className="mt-2 h-px w-10 bg-gold" />
+                    <ul className={`mt-4 ${editing ? "space-y-1" : "space-y-3"}`}>
+                      {group.items.map((line) => renderLine(line, seen))}
+                    </ul>
+                  </div>
+                ));
+              })()}
+              {addedIds.length > 0 && (
+                <div>
+                  <h3 className="font-display text-xl text-forest dark:text-ivory">You added</h3>
                   <div aria-hidden className="mt-2 h-px w-10 bg-gold" />
-                  <ul className="mt-4 space-y-3">
-                    {group.items.map((item) => (
-                      <li key={item.id} className="flex items-baseline gap-3 text-[15px]">
-                        <span className="text-ink-soft dark:text-ivory/85">{item.itemName}</span>
-                        {item.quantityText && (
-                          <>
-                            <span
-                              aria-hidden
-                              className="min-w-[1.5rem] flex-1 translate-y-[-3px] border-b border-dotted border-forest/25 dark:border-ivory/20"
+                  <ul className={`mt-4 ${editing ? "space-y-1" : "space-y-3"}`}>
+                    {addedIds.map((id) => {
+                      const item = byId.get(id);
+                      if (!item) return null;
+                      const units = wanted[id] ?? 0;
+                      return editing ? (
+                        <li key={id} className="flex min-h-[44px] items-center gap-3 text-[15px]">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-ink-soft dark:text-ivory/85">{item.name}</p>
+                            <p className="text-[11px] text-gold-700 dark:text-gold">Added</p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <Stepper
+                              label={item.name}
+                              units={units}
+                              unitLabel={item.unitLabel}
+                              canAdd
+                              highlight
+                              onChange={(u) => setUnits(id, u)}
                             />
-                            <span className="shrink-0 font-medium tabular-nums text-forest dark:text-ivory">
-                              {item.quantityText}
-                            </span>
-                          </>
-                        )}
-                      </li>
-                    ))}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUnits(id, 0);
+                                setAnnounce(`${item.name} removed.`);
+                              }}
+                              aria-label={`Remove ${item.name}`}
+                              className="grid h-9 w-9 place-items-center rounded-full text-ink-muted hover:bg-red-50 hover:text-red-700 dark:text-ivory/50 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+                            >
+                              <IconTrash className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </li>
+                      ) : (
+                        <li key={id} className="flex items-baseline gap-3 text-[15px]">
+                          <span className="min-w-0 text-ink-soft dark:text-ivory/85">{item.name}</span>
+                          <span
+                            aria-hidden
+                            className="min-w-[1.5rem] flex-1 translate-y-[-3px] border-b border-dotted border-forest/25 dark:border-ivory/20"
+                          />
+                          <span className="shrink-0 font-medium tabular-nums text-gold-700 dark:text-gold">
+                            {formatUnits(units, item.unitLabel)}
+                          </span>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
-              ))}
+              )}
             </div>
           )}
           <p className="mt-10 text-xs leading-relaxed text-ink-muted dark:text-ivory/50">
             {pkg.category === "occasional"
               ? "Every gift box is wrapped with ribbon and comes with a handwritten card."
               : "Built from what one person eats in a day, for 30 days of everyday Nigerian cooking."}
+            {editing ? " Items without + and − are always included." : ""}
           </p>
         </section>
       </div>
@@ -390,6 +754,7 @@ export default function PackageDetail({
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs text-ink-muted dark:text-ivory/60">
               {multi && option ? `${option.label} · ` : ""}
+              {changeCount > 0 ? "Customised · " : ""}
               {pkg.name}
             </p>
             {priceLabel ? (
@@ -411,5 +776,103 @@ export default function PackageDetail({
         </div>
       </div>
     </>
+  );
+}
+
+/** − units + for one item; + is off when the item can't be added to. */
+function Stepper({
+  label,
+  units,
+  unitLabel,
+  canAdd,
+  highlight = false,
+  onChange,
+}: {
+  label: string;
+  units: number;
+  unitLabel: string;
+  canAdd: boolean;
+  /** Changed from the package — tinted so changes stand out down the list. */
+  highlight?: boolean;
+  onChange: (units: number) => void;
+}) {
+  const amount = formatUnits(units, unitLabel);
+  return (
+    <div
+      role="group"
+      aria-label={`Amount of ${label}`}
+      className={`inline-flex items-center rounded-full ring-1 ${
+        highlight ? "bg-gold/[0.12] ring-gold/50" : "ring-forest/15 dark:ring-white/15"
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => onChange(units - 1)}
+        disabled={units <= 0}
+        aria-label={`Less ${label}`}
+        className="grid h-9 w-9 place-items-center rounded-full text-forest hover:bg-forest/[0.06] disabled:opacity-35 dark:text-ivory dark:hover:bg-white/[0.06]"
+      >
+        <IconMinus className="h-3.5 w-3.5" />
+      </button>
+      <span
+        title={amount}
+        className="w-[5.5rem] truncate px-1 text-center text-xs font-semibold tabular-nums text-forest dark:text-ivory sm:w-[7rem]"
+        aria-live="polite"
+      >
+        {amount}
+      </span>
+      <button
+        type="button"
+        onClick={() => onChange(units + 1)}
+        disabled={!canAdd || units >= CUSTOMISE_MAX_UNITS}
+        aria-label={`More ${label}`}
+        className="grid h-9 w-9 place-items-center rounded-full text-forest hover:bg-forest/[0.06] disabled:opacity-35 dark:text-ivory dark:hover:bg-white/[0.06]"
+      >
+        <IconPlus className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}
+
+/** Package price, what the changes add and take out, and the box total. */
+function PriceBreakdown({
+  base,
+  added,
+  removed,
+  total,
+}: {
+  base: number | null;
+  added: number;
+  removed: number;
+  total: number | null;
+}) {
+  if (base === null || total === null) return null;
+  const credit = Math.min(removed, added);
+  return (
+    <dl className="grid min-w-[14rem] grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-sm tabular-nums" aria-live="polite">
+      <dt className="text-ink-muted dark:text-ivory/60">Package</dt>
+      <dd className="text-right text-forest dark:text-ivory">{formatNaira(base)}</dd>
+      {added > 0 && (
+        <>
+          <dt className="text-ink-muted dark:text-ivory/60">Added</dt>
+          <dd className="text-right text-forest dark:text-ivory">+{formatNaira(added)}</dd>
+        </>
+      )}
+      {credit > 0 && (
+        <>
+          <dt className="text-ink-muted dark:text-ivory/60">Taken out</dt>
+          <dd className="text-right text-forest dark:text-ivory">−{formatNaira(credit)}</dd>
+        </>
+      )}
+      <dt className="border-t border-forest/10 pt-1 font-semibold text-forest dark:border-white/10 dark:text-ivory">Your box</dt>
+      <dd className="border-t border-forest/10 pt-1 text-right font-semibold text-forest dark:border-white/10 dark:text-ivory">
+        {formatNaira(total)}
+      </dd>
+      {removed > added && (
+        <dd className="col-span-2 pt-1 text-xs text-gold-700 dark:text-gold">
+          {formatNaira(removed - added)} of credit left — add something to use it.
+        </dd>
+      )}
+    </dl>
   );
 }

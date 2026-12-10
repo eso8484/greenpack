@@ -4,6 +4,8 @@ import { useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import Badge from "@/components/ui/Badge";
 import { formatPrice } from "@/lib/utils";
+import { describeChange } from "@/lib/customisation";
+import type { PackageCustomisation } from "@/types";
 
 export interface OrderDetailItem {
   name: string;
@@ -13,6 +15,8 @@ export interface OrderDetailItem {
   /** Package lines: the size and the card message, as ordered. */
   option_label?: string | null;
   gift_note?: string | null;
+  /** A customised box: what was changed, as priced when the order was placed. */
+  customisation?: PackageCustomisation | null;
 }
 
 export interface OrderDetailOrder {
@@ -163,6 +167,13 @@ export default function OrderDetailsModal({
                         </span>
                       )}
                     </div>
+                    {(item.customisation?.changes.length ?? 0) > 0 && (
+                      <ul className="mt-1 space-y-0.5 text-xs text-gray-500 dark:text-gray-400">
+                        {item.customisation!.changes.map((c) => (
+                          <li key={c.itemId}>{describeChange(c)}</li>
+                        ))}
+                      </ul>
+                    )}
                     {item.gift_note && (
                       <p className="mt-1 text-xs italic text-gray-500 dark:text-gray-400">
                         Gift note: &ldquo;{item.gift_note}&rdquo;

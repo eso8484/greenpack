@@ -51,6 +51,8 @@ const STORE_NAV = [
   { href: "/admin", label: "Admin" },
   { href: "/admin/orders", label: "Orders" },
   { href: "/admin/packages", label: "Packages" },
+  { href: "/admin/items", label: "Items" },
+  { href: "/admin/assistant", label: "Assistant" },
   { href: "/admin/categories", label: "Categories" },
   { href: "/admin/couriers", label: "Couriers" },
   { href: "/admin/support", label: "Support" },

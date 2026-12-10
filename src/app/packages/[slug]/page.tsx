@@ -2,9 +2,16 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getPublicPackageBySlug } from "@/lib/packages";
 import { startingPrice, formatNaira } from "@/lib/package-utils";
+import { readCatalogue } from "@/lib/catalogue";
+import { isChangeable } from "@/lib/customisation";
+import { getStoreSettings } from "@/lib/store-settings";
+import { assistantAvailable } from "@/lib/ai/config";
 import PackageDetail from "@/components/packages/PackageDetail";
 
-type Params = { params: Promise<{ slug: string }>; searchParams: Promise<{ size?: string }> };
+type Params = {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<{ size?: string; edit?: string; draft?: string }>;
+};
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { slug } = await params;
@@ -21,14 +28,36 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 
 /**
  * One package (build prompt §3): picture, name, price, size selector, What's
- * inside, delivery and best-before notes, gift note, Add to cart.
+ * inside, delivery and best-before notes, gift note, Add to cart — and, when the
+ * owner allows it, "Change what's inside" (migration 027).
  *
  * A hidden package — Soup, anything switched off, anything when the Foodstuff
  * category is hidden — is a plain 404, never a page that cannot be bought.
  */
 export default async function PackagePage({ params, searchParams }: Params) {
-  const [{ slug }, { size }] = await Promise.all([params, searchParams]);
+  const [{ slug }, { size, edit, draft }] = await Promise.all([params, searchParams]);
   const pkg = await getPublicPackageBySlug(slug);
   if (!pkg) notFound();
-  return <PackageDetail pkg={pkg} initialSize={typeof size === "string" ? size : undefined} />;
+
+  const [settings, catalogue, assistantOn] = await Promise.all([
+    getStoreSettings(),
+    readCatalogue(),
+    assistantAvailable(),
+  ]);
+  // Only what can actually change the box: priced, active items. Prices come
+  // from the database alone — the seed fallback prices nothing.
+  const changeableItems =
+    settings.customisationEnabled && catalogue.fromDatabase ? catalogue.items.filter(isChangeable) : [];
+
+  return (
+    <PackageDetail
+      pkg={pkg}
+      initialSize={typeof size === "string" ? size : undefined}
+      catalogue={changeableItems}
+      customisationEnabled={settings.customisationEnabled && changeableItems.length > 0}
+      assistantOn={assistantOn}
+      editLineId={typeof edit === "string" ? edit : undefined}
+      fromAssistant={draft === "1"}
+    />
+  );
 }

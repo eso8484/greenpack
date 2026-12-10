@@ -178,3 +178,38 @@ export const IconSpinner = ({ className = "h-5 w-5" }: { className?: string }) =
     <path d="M21 12a9 9 0 00-9-9" stroke="currentColor" strokeWidth="2.5" fill="none" strokeLinecap="round" />
   </svg>
 );
+
+export const IconSparkle = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M12 3.5l1.6 4.4 4.4 1.6-4.4 1.6L12 15.5l-1.6-4.4L6 9.5l4.4-1.6z" />
+    <path d="M18.5 15l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" />
+  </Svg>
+);
+
+export const IconUndo = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M9 7L4.5 11.5 9 16" />
+    <path d="M5 11.5h9.5a5 5 0 010 10H12" />
+  </Svg>
+);
+
+export const IconCamera = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 8.5h3l1.6-2.5h6.8L17 8.5h3a1 1 0 011 1v9a1 1 0 01-1 1H4a1 1 0 01-1-1v-9a1 1 0 011-1z" />
+    <circle cx="12" cy="13.5" r="3.5" />
+  </Svg>
+);
+
+export const IconPencil = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M15.5 4.5l4 4L8.5 19.5H4.5v-4z" />
+    <path d="M13.5 6.5l4 4" />
+  </Svg>
+);
+
+export const IconList = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M9 6.5h11M9 12h11M9 17.5h11" />
+    <path d="M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01" strokeWidth={2.4} />
+  </Svg>
+);

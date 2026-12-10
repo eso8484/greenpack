@@ -9,10 +9,12 @@ import type {
   CartItem,
   FoodPackage,
   PackageCategory,
+  PackageCustomisation,
   PackageItem,
   PackageOption,
 } from "@/types";
 import { SELLER_NAME } from "@/lib/storefront-mode";
+import { customisationSignature } from "@/lib/customisation";
 
 /** The core row's fixed order — smallest to largest, never re-sorted. */
 export const CORE_CATEGORIES: PackageCategory[] = ["student", "family", "large_family"];
@@ -159,24 +161,43 @@ export function giftNoteAlwaysShown(pkg: Pick<FoodPackage, "category">): boolean
 
 export const GIFT_NOTE_MAX = 300;
 
-/** The cart line id for a package size — merges repeat adds into one line. */
-export function packageLineId(packageId: string, optionId: string): string {
-  return `pkg:${packageId}:${optionId}`;
+/**
+ * The cart line id for a package size — merges repeat adds into one line. A
+ * customised box adds its signature, so only identical boxes merge.
+ */
+export function packageLineId(
+  packageId: string,
+  optionId: string,
+  customisation?: PackageCustomisation | null
+): string {
+  const signature = customisationSignature(customisation);
+  return `pkg:${packageId}:${optionId}${signature ? `:${signature}` : ""}`;
 }
 
-/** A cart line for a package size. Prices here are display-only: the server re-prices at checkout. */
+/**
+ * A cart line for a package size, optionally customised. Built on the server
+ * from the catalogue (POST /api/cart/items, the cart sweep); the browser only
+ * displays it. Checkout re-prices everything again from the database.
+ */
 export function toPackageCartItem(
   pkg: FoodPackage,
   option: PackageOption,
-  opts: { quantity?: number; giftNote?: string } = {}
+  opts: {
+    quantity?: number;
+    giftNote?: string;
+    customisation?: PackageCustomisation | null;
+    aiRequestId?: string;
+  } = {}
 ): CartItem {
+  const base = option.priceNgn ?? 0;
+  const customisation = opts.customisation ?? undefined;
   return {
-    id: packageLineId(pkg.id, option.id),
+    id: packageLineId(pkg.id, option.id, customisation),
     type: "package",
     shopId: "",
     shopName: SELLER_NAME,
     name: pkg.name,
-    price: option.priceNgn ?? 0,
+    price: base + (customisation?.surchargeNgn ?? 0),
     quantity: Math.max(1, Math.min(20, opts.quantity ?? 1)),
     image: pkg.imageUrl ?? undefined,
     packageId: pkg.id,
@@ -185,5 +206,8 @@ export function toPackageCartItem(
     packageSlug: pkg.slug,
     packageCategory: pkg.category,
     giftNote: opts.giftNote?.trim().slice(0, GIFT_NOTE_MAX) || undefined,
+    customisation,
+    basePriceNgn: base,
+    aiRequestId: opts.aiRequestId,
   };
 }

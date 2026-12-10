@@ -16,11 +16,18 @@
  * (`resolvePurchasableOption`).
  */
 import { cache } from "react";
-import type { FoodPackage, PackageItem, PackageOption } from "@/types";
+import type { FoodPackage, PackageCustomisation, PackageItem, PackageOption } from "@/types";
 import { SEED_PACKAGES } from "@/lib/data/packages";
 import { packagesArePublic } from "@/lib/catalog-visibility";
 import { createPublicClient, SUPABASE_CONFIGURED } from "@/lib/supabase/public";
 import { activeOptions, isPurchasable } from "@/lib/package-utils";
+import { readCatalogue } from "@/lib/catalogue";
+import { getStoreSettings } from "@/lib/store-settings";
+import {
+  priceCustomisation,
+  type CustomisationProblem,
+  type CustomisationRequestLine,
+} from "@/lib/customisation";
 
 // ── Row mappers (snake_case → camelCase) ─────────────────────────────────────
 
@@ -47,6 +54,9 @@ export function mapItem(row: any): PackageItem {
     itemName: row.item_name ?? "",
     quantityText: row.quantity_text ?? "",
     sortOrder: Number(row.sort_order) || 0,
+    // Columns from migration 027; absent before it, which reads as "fixed".
+    catalogueItemId: row.catalogue_item_id ?? null,
+    units: row.units == null ? null : Number(row.units),
   };
 }
 
@@ -133,18 +143,37 @@ export type PurchaseRefusal =
   | "hidden" // Foodstuff switched off, or the package is inactive / unknown
   | "option_unavailable" // no such active size on this package
   | "not_priced" // the owner has not set a price yet
-  | "catalogue_unavailable"; // the database could not be read
+  | "catalogue_unavailable" // the database could not be read
+  | "customisation_off" // changes were asked for, but the owner has switched them off
+  | "customisation_invalid"; // a change can't be honoured (item gone, unpriced, …)
 
 export const PURCHASE_REFUSAL_MESSAGE: Record<PurchaseRefusal, string> = {
   hidden: "This package is no longer available.",
   option_unavailable: "That size is no longer available for this package.",
   not_priced: "This package isn't on sale yet — its price is still being set.",
   catalogue_unavailable: "We couldn't confirm this package right now. Please try again in a moment.",
+  customisation_off: "Changing what's inside isn't available right now. You can still order the package as it is.",
+  customisation_invalid: "Some of your changes to this box are no longer available. Please review your box.",
 };
 
 export type PurchaseCheck =
-  | { ok: true; pkg: FoodPackage; option: PackageOption }
-  | { ok: false; reason: PurchaseRefusal };
+  | {
+      ok: true;
+      pkg: FoodPackage;
+      option: PackageOption;
+      /** The priced changes, or `null` for the package as sold. */
+      customisation: PackageCustomisation | null;
+      /** Changes dropped by a lenient check (the cart sweep), with why. */
+      dropped: CustomisationProblem[];
+    }
+  | { ok: false; reason: PurchaseRefusal; problems?: CustomisationProblem[] };
+
+export interface PurchaseLine {
+  packageId: string;
+  optionId: string;
+  /** Items the shopper changed: units wanted in the box (0 = take out). */
+  customisation?: CustomisationRequestLine[];
+}
 
 /**
  * The server's verdict on one package size, used by the cart endpoints and by
@@ -162,10 +191,18 @@ export async function resolvePurchasableOption(
   return check;
 }
 
-/** The same verdict for several lines, reading the catalogue once. */
+/**
+ * The same verdict for several lines, reading the catalogue once — including
+ * each line's changes, priced by the one rule in src/lib/customisation.ts.
+ *
+ * `lenient` is for the cart sweep only: a change that can no longer be honoured
+ * is dropped (and reported) instead of refusing the whole line, so a customer
+ * keeps their box minus what we can't pack. Adding to the cart and placing an
+ * order are strict — nobody is charged for a box other than the one they built.
+ */
 export async function resolvePurchasableOptions(
-  lines: { packageId: string; optionId: string }[],
-  { requireDatabase = false }: { requireDatabase?: boolean } = {}
+  lines: PurchaseLine[],
+  { requireDatabase = false, lenient = false }: { requireDatabase?: boolean; lenient?: boolean } = {}
 ): Promise<PurchaseCheck[]> {
   if (!(await packagesArePublic())) {
     return lines.map(() => ({ ok: false, reason: "hidden" as const }));
@@ -176,12 +213,44 @@ export async function resolvePurchasableOptions(
     return lines.map(() => ({ ok: false, reason: "catalogue_unavailable" as const }));
   }
 
-  return lines.map(({ packageId, optionId }): PurchaseCheck => {
+  const anyChanges = lines.some((l) => (l.customisation?.length ?? 0) > 0);
+  const [settings, catalogueRead] = anyChanges
+    ? await Promise.all([getStoreSettings(), readCatalogue()])
+    : [null, null];
+
+  return lines.map(({ packageId, optionId, customisation }): PurchaseCheck => {
     const pkg = packages.find((p) => p.id === packageId);
     if (!pkg) return { ok: false, reason: "hidden" };
     const option = pkg.options.find((o) => o.id === optionId);
     if (!option) return { ok: false, reason: "option_unavailable" };
     if (!isPurchasable(option)) return { ok: false, reason: "not_priced" };
-    return { ok: true, pkg, option };
+
+    const request = customisation ?? [];
+    if (request.length === 0 || !settings || !catalogueRead) {
+      return { ok: true, pkg, option, customisation: null, dropped: [] };
+    }
+    if (requireDatabase && !catalogueRead.fromDatabase) {
+      return { ok: false, reason: "catalogue_unavailable" };
+    }
+    if (!settings.customisationEnabled) {
+      if (!lenient) return { ok: false, reason: "customisation_off" };
+      return {
+        ok: true,
+        pkg,
+        option,
+        customisation: null,
+        dropped: request.map((r) => ({ itemId: r.itemId, name: null, reason: "switched_off" as const })),
+      };
+    }
+
+    const priced = priceCustomisation({
+      pkg,
+      optionId: option.id,
+      catalogue: catalogueRead.items,
+      request,
+      lenient,
+    });
+    if (!priced.ok) return { ok: false, reason: "customisation_invalid", problems: priced.problems };
+    return { ok: true, pkg, option, customisation: priced.customisation, dropped: priced.dropped };
   });
 }

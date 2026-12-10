@@ -13,6 +13,7 @@ interface SlipLine {
   quantity: number;
   price: number;
   gift_note: string | null;
+  customisation?: { changes: unknown[] } | null;
 }
 
 interface SlipOrder {
@@ -25,8 +26,24 @@ interface SlipOrder {
   total_amount: number;
   customer_info: { fullName?: string; phone?: string; email?: string; address?: string; message?: string } | null;
   order_items: SlipLine[];
-  contents: Record<string, Array<{ group_label: string | null; item_name: string; quantity_text: string }>>;
+  contents: Record<
+    string,
+    Array<{
+      group_label: string | null;
+      item_name: string;
+      quantity_text: string;
+      change?: "added" | "removed" | "more" | "less";
+      was?: string;
+    }>
+  >;
 }
+
+const CHANGE_TAG: Record<"added" | "removed" | "more" | "less", string> = {
+  added: "Added",
+  removed: "Leave out",
+  more: "More",
+  less: "Less",
+};
 
 const ref = (id: string) => id.replace(/-/g, "").slice(0, 8).toUpperCase();
 
@@ -125,6 +142,11 @@ export default function PackingSlipPage() {
                 <h2 className="text-lg font-semibold">
                   {line.name}
                   {line.option_label && <span className="font-normal text-gray-600"> · {line.option_label}</span>}
+                  {(line.customisation?.changes.length ?? 0) > 0 && (
+                    <span className="ml-2 rounded-full border-2 border-gray-900 px-2 py-0.5 align-middle text-xs font-bold uppercase tracking-wider">
+                      Customised
+                    </span>
+                  )}
                 </h2>
                 <p className="shrink-0 text-lg font-bold">× {line.quantity}</p>
               </div>
@@ -138,15 +160,28 @@ export default function PackingSlipPage() {
                 <table className="mt-4 w-full text-sm">
                   <tbody>
                     {contents.map((c, i) => (
-                      <tr key={`${c.item_name}-${i}`} className="border-t border-gray-100">
+                      <tr
+                        key={`${c.item_name}-${i}`}
+                        className={`border-t border-gray-100 ${c.change ? "bg-amber-50 print:bg-transparent" : ""}`}
+                      >
                         <td className="w-8 py-1.5 align-top">
                           <span className="inline-block h-4 w-4 rounded-sm border border-gray-400" aria-hidden />
                         </td>
                         <td className="py-1.5 text-gray-500">{c.group_label}</td>
-                        <td className="py-1.5">{c.item_name}</td>
+                        <td className="py-1.5">
+                          <span className={c.change === "removed" ? "line-through" : ""}>{c.item_name}</span>
+                          {c.change && (
+                            <span className="ml-2 rounded border border-gray-900 px-1.5 text-[10px] font-bold uppercase tracking-wider">
+                              {CHANGE_TAG[c.change]}
+                            </span>
+                          )}
+                        </td>
                         <td className="py-1.5 text-right font-medium">
                           {c.quantity_text}
-                          {line.quantity > 1 ? ` × ${line.quantity}` : ""}
+                          {line.quantity > 1 && c.change !== "removed" ? ` × ${line.quantity}` : ""}
+                          {c.was && c.change !== "added" && (
+                            <span className="block text-xs font-normal text-gray-500">usually {c.was}</span>
+                          )}
                         </td>
                       </tr>
                     ))}

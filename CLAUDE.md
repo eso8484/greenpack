@@ -151,6 +151,8 @@ supabase/
   └── 023_foodstuff_orders.sql                     # foodstuff_baskets & foodstuff_orders tables + RLS policies (NOT applied in prod)
   └── 024_categories_visibility.sql                # categories.is_visible (Foodstuff on, 45 off) + admin_audit_log (applied in prod)
   └── 025_packages.sql                             # packages/options/items + seed, admin_upsert_package(), order-line columns, idempotency key (applied in prod)
+  └── 026_orders_server_writes.sql                 # customers lose INSERT/UPDATE on orders + order_items — deploy the code FIRST
+  └── 027_customisation_and_assistant.sql          # catalogue_items (unpriced seed), package_items links, order snapshot, store_settings, ai_requests
 ```
 
 `src/lib/vendor-identity.ts` — the one home for the split vendor/customer identity rule (see
@@ -192,6 +194,8 @@ supabase/
 | `/admin/orders/[id]` | Client | ✅ admin | Printable packing slip with the per-size contents as a tick-list |
 | `/admin/packages` | Client | ✅ admin | List / add / edit / hide packages; `/admin/packages/[id]` (or `new`) is the editor |
 | `/admin/categories` | Client | ✅ admin | One visibility switch per category, audit-logged |
+| `/admin/items` | Client | ✅ admin | Items & prices — price each item per unit; the "Let customers change what's inside" switch |
+| `/admin/assistant` | Client | ✅ admin | Shopping assistant — on/off switch, model status, asked → added → bought, items asked for but not stocked |
 | `/foodstuff` | Client | — | **Closed in Foodstuff-only mode** (308 → `/packages`). Legacy market-run ordering; its tables were never migrated in prod |
 | `/foodstuff/order/[orderId]` | Client | — | Foodstuff order live tracking & paper receipt verification view |
 | `/terms` | Server | — | Terms of service |
@@ -293,6 +297,77 @@ on a fresh Supabase stack on top of 001–023. **Both are applied to production
 (`cruujajrrcmuyabuoudr`) as of 2026-12-10**, recorded in `supabase_migrations.schema_migrations`
 as `20261210034833` and `20261210034834`.
 
+
+### Orders are server-written (migration 026)
+Before 026, RLS let a signed-in customer INSERT an order with any total/payment_status, UPDATE every
+column of their own order (`payment_status = 'paid'`, a lower `total_amount`), and INSERT order lines at
+any price — straight through PostgREST with the public anon key and their session. 026 drops those
+policies and revokes INSERT/UPDATE/DELETE/TRUNCATE on `orders` and `order_items` from anon and
+authenticated; SELECT and its RLS scoping are unchanged. **Every order write goes through a route
+handler with `createAdminClient()` after that route's own checks**: POST `/api/orders`, PUT
+`/api/orders/[orderId]` (customer/vendor/admin status rules live in the route), the Flutterwave
+initialize route (`.eq("customer_id", user.id)` kept on every write), the webhook/verify path
+(`payment-fulfillment.ts`) and `/api/admin/orders/*`. **Never write orders with the session client
+again** — it fails now, by design. Deploy order: code first, then 026.
+
+### Changing what's inside (customisation, migration 027)
+Decided by the user on 2026-12-10, after being told the brief excluded a "hamper builder": customers
+may take items out, change amounts, and add items from a priced list. Owner switch:
+`store_settings.customisation_enabled` (on), toggled on `/admin/items`.
+
+- **Catalogue.** `catalogue_items` — one row per thing stocked, sold by a unit (`unit_label` "1 kg",
+  "tin", "half crate (15 eggs)"), `price_ngn` per unit (**NULL = not priced = can't be added or
+  changed**; the seed prices nothing), `aliases` (ororo, elubo, Indomie — searched by the picker and
+  read by the assistant), `is_addable`. Items are switched off, never deleted. Seed + links are
+  generated from `src/lib/data/packages.ts` (`PACKS` table: units per size, every count checked against
+  the brief's quantity) by `node scripts/generate-package-seed.mjs`.
+- **Links.** `package_items.catalogue_item_id` + `units` (25 × "1 kg"). Only a linked line with a
+  priced item can be changed; unlinked lines (gift wrap, Powdered milk / malt drink until the owner picks
+  a pack) are fixed. The editor (`/admin/packages/[id]`) links rows and auto-fills units from the
+  written quantity (`unitsFromQuantity` in `src/lib/units.ts`); one item may be linked once per size.
+- **The rule** lives in `src/lib/customisation.ts` (client-safe) and nowhere else: a request is
+  "item → units wanted" (0 = take out); keys are **catalogue item ids, never line ids** (the editor
+  re-creates line ids on every save). **Swap pricing**: added value at item prices, taken-out value
+  credited against it, `surcharge = max(0, added − removed)` — a box never costs less than its package.
+  Strict for add-to-cart and orders (any unhonourable change refuses, naming the item); lenient for the
+  cart sweep (drops the change, reports it under `changed`). Prices for changes come **only from the
+  database** (`requireDatabase`), never the seed.
+- **Where it shows.** `PackageDetail` (Change what's inside: inline − amount + controls, ItemPicker
+  combobox with search + browse, price breakdown, `?edit=<cartLineId>` from the cart's "Edit this box",
+  `?draft=1` from the assistant), cart line id `pkg:<pkg>:<opt>:<signature>`, `order_items.customisation`
+  (server snapshot; `price` includes the surcharge), packing slip (Leave out / More / Less / Added tags,
+  "usually …"), emails, order history, admin queue badge.
+
+### Shopping assistant (AI, migration 027)
+"Help me choose" (describe your home → one priced box), "Use my list" (typed or photographed market
+list → the package that covers most of it, topped up), gift-note writer. Owner switch
+`store_settings.assistant_enabled` (**off** by default) on `/admin/assistant`; **available only when that
+switch is on AND a model is configured** (`assistantState()` in `src/lib/ai/config.ts`) — otherwise
+the launchers don't render and `/api/assistant/*` answer 404.
+
+- **Provider-neutral layer** `src/lib/ai/`: `config.ts` (env), `model.ts` (the only place a model is
+  built: OpenAI-compatible/OpenRouter via `@ai-sdk/openai-compatible`, or the Vercel AI Gateway),
+  `run.ts` (`generateText` + `Output.object`, `reasoning: "low"`, token budgets sized for reasoning
+  models), `gate.ts` (switch, burst limit 8/min, daily caps), `ledger.ts` (`ai_requests`).
+  AI SDK **7** (`ai@7.0.182`) — its APIs differ from older versions; read `node_modules/ai/docs/`.
+- **The model never names a uuid or a price.** Sizes are codes ("family", "student/single"), items
+  "i12"; the server maps codes back, drops anything off-list, clamps counts, strips links/markup
+  (`cleanModelText`), prices everything itself (`pick.ts` → `priceCustomisation`). Off-list, invalid or
+  slow answers fall back to a **rule-based** answer (`fallbackChoose`, `readListByName`, template gift
+  notes); the ledger records which path answered.
+- **List reading is the model's only job** in "Use my list"; coverage, what to add, and what we don't
+  stock are plain code (`matchList`). Photos are byte-sniffed (`sniffImageType`), shrunk in the
+  browser to 1600 px JPEG, read once, never stored.
+- **Ledger & privacy.** `ai_requests` stores task, model, tokens, latency, fallback, and *what was
+  recommended* (package, changes, names of items not stocked) — **never the shopper's words, list or
+  photo**. Guests are keyed by an HMAC of IP + day. Caps: `AI_DAILY_LIMIT` per person per task,
+  `AI_GLOBAL_DAILY_LIMIT` for the store. Conversion: `/api/cart/items` with `ai_request_id` marks the
+  recommendation accepted; `order_items.ai_request_id` (validated) ties a paid line to it.
+- **Evals.** `npm run assistant:evals -- <base-url>` runs 9 fixed shopper scenarios (students, family
+  without beans, 9 people, birthday, prompt injection, Pidgin, market list with local names) against a
+  live server. Run it before changing the model or a prompt. 2026-12-10 baseline: 9/9 on the free
+  `nvidia/nemotron-3.5-super-vl:free` (median 10 s; free models are slow and rate-limited — production
+  needs a paid model).
 
 ### Middleware & Auth
 `src/middleware.ts` handles all route protection using Supabase SSR:
@@ -1171,6 +1246,15 @@ GPD_HUB_LAT= / GPD_HUB_LNG=        # Packing hub coordinates — package deliver
                                    # Defaults to central Abuja (CBD) as a placeholder; set the real hub.
 GPD_HUB_ADDRESS= / GPD_HUB_PHONE=  # Shown to couriers as the pickup point (defaults: generic + WhatsApp no.)
 ORDERS_NOTIFY_EMAIL=               # Where the staff packing notice goes on each paid order (default: support@)
+AI_PROVIDER=                       # Shopping assistant — "openrouter" (default, any OpenAI-compatible API) | "gateway"
+AI_API_KEY=                        # Server-only. Required for openrouter. Gateway uses AI_GATEWAY_API_KEY / Vercel OIDC
+AI_MODEL=                          # No default, deliberately: unset = assistant hidden (no spend)
+AI_VISION_MODEL=                   # For list photos (defaults to AI_MODEL)
+AI_BASE_URL=                       # Defaults to https://openrouter.ai/api/v1
+AI_JSON_SCHEMA=                    # "off" for models without json_schema structured outputs
+AI_TIMEOUT_MS=                     # Wait before the rule-based answer steps in (default 35000; photos ×1.5)
+AI_DAILY_LIMIT= / AI_GLOBAL_DAILY_LIMIT=   # Per person per task per 24 h (20) / whole store per 24 h (2000)
+AI_CLIENT_SALT=                    # Optional HMAC key for guest keys (defaults to the service-role key)
 ADMIN_GATE_SECRET=                 # The admin console's door key — server-only, NEVER prefix with
                                    # NEXT_PUBLIC_ (that inlines it into the client bundle). Unset, the
                                    # console serves 404s and nothing else: it fails CLOSED, deliberately
@@ -1214,7 +1298,14 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `src/lib/packages.ts` / `src/lib/package-utils.ts` | Server package reads + purchase checks / client-safe helpers (pricing, grouping, cart lines) |
 | `src/lib/delivery-hub.ts` | Hub origin + server-side package delivery quote (Abuja radius) |
 | `src/lib/order-emails.ts` | Paid-order emails (customer + staff), sent once |
-| `src/components/packages/` | Storefront: cards, detail, art, sections, icons, styles |
+| `src/components/packages/` | Storefront: cards, detail, art, sections, icons, styles, ItemPicker, CustomisationSummary |
+| `src/lib/customisation.ts` / `src/lib/units.ts` | The one customisation pricing rule (swap pricing) / unit formatting and parsing — both client-safe |
+| `src/lib/catalogue.ts` / `src/lib/store-settings.ts` | Item catalogue reads (dual path) / the owner's switches (fail closed, 30 s cache) |
+| `src/lib/ai/` | The assistant: config, model, run, gate, ledger, catalogue context, choose, list, gift-note, pick |
+| `src/components/assistant/` | AssistantLauncher (lazy), HelpMeChoose dialog (portalled), PickCard, GiftNoteHelper |
+| `scripts/generate-package-seed.mjs` / `scripts/assistant-evals.mjs` | SQL seed for 027 from the TS data / the assistant's scenario evals |
+| `supabase/migrations/026_orders_server_writes.sql` | Customers can't write orders directly. **Deploy the code first, then apply** |
+| `supabase/migrations/027_customisation_and_assistant.sql` | Catalogue, links, snapshot column, switches, AI ledger. Additive — safe before the code |
 | `supabase/migrations/022_shop_image_outreach.sql` | Image-outreach send ledger — RLS enabled with no policies; one row per email actually sent. **Apply before deploying `/admin/outreach`** |
 
 ## Goals Folder Workflow

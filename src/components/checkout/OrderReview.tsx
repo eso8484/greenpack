@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCart } from "@/hooks/useCart";
 import { formatNaira } from "@/lib/package-utils";
 import { IconGift, IconSpinner } from "@/components/packages/icons";
+import CustomisationSummary from "@/components/packages/CustomisationSummary";
 
 interface OrderReviewProps {
   deliveryFee?: number;
@@ -54,6 +55,7 @@ export default function OrderReview({
                 {formatNaira(item.price * item.quantity)}
               </span>
             </div>
+            <CustomisationSummary customisation={item.customisation} className="mt-1.5" />
             {item.giftNote && (
               <p className="mt-1.5 flex gap-1.5 text-xs italic text-ink-muted dark:text-ivory/60">
                 <IconGift className="mt-px h-3.5 w-3.5 shrink-0 not-italic" />

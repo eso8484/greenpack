@@ -19,14 +19,22 @@
  * shown with "Price coming soon" and cannot be added to a cart.
  *
  * Type-only imports, so this file also runs under plain `node` (type
- * stripping) — that is how the SQL seed is regenerated.
+ * stripping) — that is how the SQL seed is regenerated
+ * (`node scripts/generate-package-seed.mjs`).
+ *
+ * The item catalogue (migration 027) lives here too, because it is derived from
+ * these same lists: every distinct item becomes one row of `catalogue_items`,
+ * and each core line is linked to it with a unit count (`PACKS` below) so a
+ * customer can change it. Catalogue prices are `null` for the same reason the
+ * package prices are.
  */
-import type { FoodPackage, PackageItem, PackageOption } from "@/types/packages";
+import type { CatalogueItem, FoodPackage, PackageItem, PackageOption } from "@/types/packages";
 
 // ── Fixed ids ────────────────────────────────────────────────────────────────
 const P = (n: string) => `5eed0000-0000-4000-8000-0000000000${n}`;
 const O = (n: string) => `5eed0001-0000-4000-8000-0000000000${n}`;
 const I = (n: number) => `5eed0002-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const C = (n: number) => `5eed0003-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
 export const PACKAGE_IDS = {
   student: P("01"),
@@ -164,6 +172,121 @@ const SOUP_CONTENTS: [string, string][] = [
   ["Pepper and seasonings", "1 pack"],
 ];
 
+// ── Packs: how each core line is counted, so a customer can change it ────────
+// [unit, Single, Student (shared), Family, Large Family] — every count checked
+// against the §12 quantity it stands for (25 kg = 25 × "1 kg"; 1 crate (30) =
+// 2 × "half crate (15 eggs)"). An item missing here stays a fixed line until the
+// owner links it in admin: Powdered milk and the malt drink (400 g / 900 g /
+// 1.8 kg) have no common pack that is a real product, so none is invented.
+type Packs = [string, number | null, number | null, number | null, number | null];
+const PACKS: Record<string, Packs> = {
+  "Rice (parboiled)": ["1 kg", 5, 12, 25, 50],
+  "Beans (brown or white)": ["1 kg", 2, 5, 10, 20],
+  Garri: ["1 kg", 3, 7, 12, 25],
+  "Spaghetti or macaroni": ["500 g", 2, 5, 8, 16],
+  "Semovita or wheat meal": ["1 kg", 1, 2, 4, 8],
+  "Yam flour (elubo)": ["1 kg", 1, 2, 3, 6],
+  "Instant noodles": ["pack", 10, 25, 40, 80],
+  Oats: ["500 g", 1, 2, 4, 8],
+  "Custard or pap (ogi)": ["500 g", 1, 2, 4, 8],
+  Eggs: ["half crate (15 eggs)", 1, 2, 2, 4],
+  "Dried fish": ["100 g", 2, 5, 10, 20],
+  Stockfish: ["100 g", null, 3, 5, 10],
+  "Crayfish (ground)": ["100 g", 1, 2, 4, 8],
+  "Sardines (tin)": ["tin", 3, 6, 8, 16],
+  "Groundnuts (roasted or raw)": ["500 g", 1, 2, 4, 8],
+  "Vegetable oil": ["1 litre", 1, 3, 5, 10],
+  "Palm oil": ["500 ml", 1, 2, 4, 8],
+  "Tomato paste (tin)": ["tin", 2, 4, 8, 16],
+  "Tomatoes and pepper mix": ["1 kg", 1, 3, 5, 10],
+  Onions: ["1 kg", 1, 2, 3, 6],
+  "Seasoning cubes": ["pack", 1, 2, 3, 6],
+  Salt: ["500 g", 1, 2, 2, 4],
+  "Curry and thyme": ["curry + thyme (1 each)", 1, 2, 3, 5],
+  "Tea bags": ["pack of 25", 1, 2, 4, 4],
+  Sugar: ["500 g", 1, 2, 4, 8],
+  "Margarine or spread": ["250 g", 1, 2, 4, 8],
+};
+
+// Other names shoppers write — searched by the item picker, read by the
+// assistant. Local names and the brands people use as the word for the thing.
+const ALIASES: Record<string, string[]> = {
+  "Rice (parboiled)": ["rice", "parboiled rice"],
+  "Beans (brown or white)": ["beans", "oloyin", "honey beans", "black-eyed beans"],
+  Garri: ["gari"],
+  "Spaghetti or macaroni": ["spaghetti", "macaroni", "pasta"],
+  "Semovita or wheat meal": ["semo", "semovita", "semolina", "wheat"],
+  "Yam flour (elubo)": ["elubo", "amala", "yam flour"],
+  "Instant noodles": ["indomie", "noodles"],
+  "Custard or pap (ogi)": ["custard", "pap", "ogi", "akamu"],
+  Eggs: ["egg", "crate of eggs"],
+  "Dried fish": ["dry fish"],
+  Stockfish: ["okporoko"],
+  "Crayfish (ground)": ["crayfish"],
+  "Sardines (tin)": ["sardine", "titus"],
+  "Groundnuts (roasted or raw)": ["groundnut", "groundnuts", "peanuts"],
+  "Vegetable oil": ["ororo", "veg oil", "cooking oil"],
+  "Palm oil": ["red oil", "epo pupa"],
+  "Tomato paste (tin)": ["tomato paste", "tin tomato", "gino"],
+  "Tomatoes and pepper mix": ["tomatoes", "pepper", "tatashe", "rodo"],
+  Onions: ["onion", "alubosa"],
+  "Seasoning cubes": ["maggi", "knorr", "cubes", "seasoning"],
+  "Curry and thyme": ["curry", "thyme"],
+  "Powdered milk": ["milk", "peak", "dano"],
+  "Chocolate or malt drink": ["milo", "bournvita", "ovaltine", "beverage"],
+  "Tea bags": ["tea", "lipton"],
+  "Margarine or spread": ["margarine", "blue band", "butter"],
+  "Egusi (ground melon seeds)": ["egusi", "melon"],
+  "Cow leg and tripe (shaki)": ["shaki", "cow leg", "tripe"],
+  "Smoked catfish (medium)": ["catfish"],
+  "Ugu and waterleaf": ["ugu", "ugwu", "pumpkin leaves", "waterleaf"],
+};
+
+// Headings for items that only appear in the gift boxes or the hidden Soup
+// package, used when a customer adds one to a core box.
+const EXTRA_GROUPS: Record<string, string> = {
+  "Egusi (ground melon seeds)": "Cooking essentials",
+  "Cow leg and tripe (shaki)": "Proteins",
+  "Smoked catfish (medium)": "Proteins",
+  "Ugu and waterleaf": "Cooking essentials",
+  "Pepper and seasonings": "Cooking essentials",
+};
+const TREATS_GROUP = "Treats and drinks";
+
+// Gift-box lines that name a core item with a countable quantity. Everything
+// else in the gift boxes has no quantity in the brief, so it stays fixed.
+const GIFT_UNITS: Record<string, number> = { "Vegetable oil|3 litres": 3 };
+
+/**
+ * The launch catalogue: every distinct item named anywhere above, in the order
+ * it first appears, minus the gift wrap (presentation, not stock). Units come
+ * from `PACKS`; items without one keep an empty unit for the owner to set.
+ */
+export const SEED_CATALOGUE: CatalogueItem[] = (() => {
+  const seen = new Map<string, CatalogueItem>();
+  const add = (name: string, group: string) => {
+    if (seen.has(name) || name === PRESENTATION[0]) return;
+    const n = seen.size + 1;
+    seen.set(name, {
+      id: C(n),
+      name,
+      unitLabel: PACKS[name]?.[0] ?? "",
+      priceNgn: null,
+      groupLabel: EXTRA_GROUPS[name] ?? group,
+      aliases: ALIASES[name] ?? [],
+      isAddable: true,
+      isActive: true,
+      sortOrder: n * 10,
+    });
+  };
+  for (const { group, rows } of CORE_MATRIX) for (const row of rows) add(row[0], group);
+  for (const rows of Object.values(OCCASION_CONTENTS)) for (const [name] of rows) add(name, TREATS_GROUP);
+  for (const [name] of SOUP_CONTENTS) add(name, "Cooking essentials");
+  return [...seen.values()];
+})();
+
+const CATALOGUE_ID_BY_NAME = new Map(SEED_CATALOGUE.map((c) => [c.name, c.id]));
+
 // ── Builders ─────────────────────────────────────────────────────────────────
 let itemSeq = 0;
 function item(
@@ -172,10 +295,24 @@ function item(
   groupLabel: string,
   itemName: string,
   quantityText: string,
-  sortOrder: number
+  sortOrder: number,
+  units: number | null = null
 ): PackageItem {
   itemSeq += 1;
-  return { id: I(itemSeq), packageId, optionId, groupLabel, itemName, quantityText, sortOrder };
+  // Linked only when the unit count is known: a line with no count cannot be
+  // changed, because there is nothing to take one unit away from.
+  const catalogueItemId = units ? CATALOGUE_ID_BY_NAME.get(itemName) ?? null : null;
+  return {
+    id: I(itemSeq),
+    packageId,
+    optionId,
+    groupLabel,
+    itemName,
+    quantityText,
+    sortOrder,
+    catalogueItemId,
+    units: catalogueItemId ? units : null,
+  };
 }
 
 /** Column 1–4 of the matrix → one option's lines. "None" cells produce nothing. */
@@ -187,7 +324,7 @@ function coreItems(packageId: string, optionId: string, column: 1 | 2 | 3 | 4): 
       order += 10;
       const qty = row[column];
       if (qty === null) continue;
-      out.push(item(packageId, optionId, group, row[0], qty, order));
+      out.push(item(packageId, optionId, group, row[0], qty, order, PACKS[row[0]]?.[column] ?? null));
     }
   }
   return out;
@@ -200,7 +337,9 @@ function listItems(
   rows: [string, string][],
   withPresentation: boolean
 ): PackageItem[] {
-  const lines = rows.map(([name, qty], i) => item(packageId, optionId, group, name, qty, (i + 1) * 10));
+  const lines = rows.map(([name, qty], i) =>
+    item(packageId, optionId, group, name, qty, (i + 1) * 10, GIFT_UNITS[`${name}|${qty}`] ?? null)
+  );
   if (withPresentation) {
     lines.push(item(packageId, optionId, "Presentation", PRESENTATION[0], PRESENTATION[1], 1000));
   }

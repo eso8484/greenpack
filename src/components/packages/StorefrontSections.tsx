@@ -1,4 +1,5 @@
 import Link from "next/link";
+import type { ReactNode } from "react";
 import type { CardPackage } from "@/lib/package-utils";
 import PackageCard from "./PackageCard";
 import { PackageLineupArt } from "./PackageArt";
@@ -26,8 +27,11 @@ function GoldLine() {
   return <div aria-hidden className="h-px bg-gradient-to-r from-transparent via-gold to-transparent" />;
 }
 
-/** The homepage's package hero: the headline, the promise, and the lineup. */
-export function HomeHero() {
+/**
+ * The homepage's package hero: the headline, the promise, and the lineup.
+ * `assistant` is the "Help me choose" button, passed in only when it is on.
+ */
+export function HomeHero({ assistant }: { assistant?: ReactNode } = {}) {
   return (
     <section className="relative overflow-hidden bg-forest text-ivory">
       <ForestGlow />
@@ -49,6 +53,7 @@ export function HomeHero() {
             <Link href="#occasions" className={btnGhostOnDark}>
               Gifts for occasions
             </Link>
+            {assistant}
           </div>
         </div>
         <div className="animate-rise [animation-delay:120ms]">
@@ -61,7 +66,7 @@ export function HomeHero() {
 }
 
 /** /packages' header band (§3.1): deep green, a gold line, the headline. */
-export function PackagesHeaderBand() {
+export function PackagesHeaderBand({ assistant }: { assistant?: ReactNode } = {}) {
   return (
     <section className="relative overflow-hidden bg-forest text-ivory">
       <ForestGlow />
@@ -71,6 +76,7 @@ export function PackagesHeaderBand() {
           Pure food, <span className="italic text-gold-200">simply packed.</span>
         </h1>
         <p className="mt-4 max-w-xl leading-relaxed text-ivory/80 text-pretty md:text-lg">{TAGLINE}</p>
+        {assistant}
       </div>
       <GoldLine />
     </section>

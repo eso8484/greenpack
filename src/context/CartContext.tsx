@@ -26,7 +26,8 @@ type CartAction =
   | { type: "UPDATE_GIFT_NOTE"; payload: { id: string; giftNote: string } }
   | { type: "CLEAR_CART" }
   | { type: "RESTORE_CART"; payload: CartItem[] }
-  | { type: "REPLACE_ITEMS"; payload: CartItem[] };
+  | { type: "REPLACE_ITEMS"; payload: CartItem[] }
+  | { type: "REPLACE_ITEM"; payload: { id: string; item: CartItem } };
 
 interface CartContextValue {
   items: CartItem[];
@@ -38,6 +39,8 @@ interface CartContextValue {
   updateQuantity: (id: string, quantity: number) => void;
   updateNotes: (id: string, notes: string) => void;
   updateGiftNote: (id: string, giftNote: string) => void;
+  /** Swap one line for another in place — editing a customised box from the cart. */
+  replaceItem: (id: string, item: CartItem) => void;
   clearCart: () => void;
 }
 
@@ -112,6 +115,26 @@ function cartReducer(state: CartState, action: CartAction): CartState {
       return { ...state, items: action.payload, hydrated: true };
     case "REPLACE_ITEMS":
       return { ...state, items: action.payload };
+    case "REPLACE_ITEM": {
+      const { id, item } = action.payload;
+      const index = state.items.findIndex((i) => i.id === id);
+      if (index === -1) return cartReducer(state, { type: "ADD_ITEM", payload: item });
+      const others = state.items.filter((i) => i.id !== id);
+      const twin = others.find((i) => i.id === item.id);
+      if (twin) {
+        // The edited box now matches another line: merge into that one.
+        const max = item.type === "package" ? PACKAGE_LINE_MAX : 99;
+        return {
+          ...state,
+          items: others.map((i) =>
+            i.id === item.id ? { ...i, ...item, quantity: Math.min(max, i.quantity + item.quantity) } : i
+          ),
+        };
+      }
+      const items = [...state.items];
+      items[index] = item;
+      return { ...state, items };
+    }
     default:
       return state;
   }
@@ -120,6 +143,7 @@ function cartReducer(state: CartState, action: CartAction): CartState {
 interface ValidationResult {
   items: CartItem[];
   removed: { id: string; name: string; reason: string }[];
+  changed?: { id: string; name: string; message: string }[];
 }
 
 /**
@@ -210,6 +234,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
           { description: `We removed ${names}${result.removed.length > 3 ? " and more" : ""}.` }
         );
       }
+      for (const c of result.changed ?? []) {
+        toast.message(`We updated your ${c.name}`, { description: c.message });
+      }
     });
     return () => {
       cancelled = true;
@@ -237,6 +264,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
     (id: string, giftNote: string) => dispatch({ type: "UPDATE_GIFT_NOTE", payload: { id, giftNote } }),
     []
   );
+  const replaceItem = useCallback(
+    (id: string, item: CartItem) => dispatch({ type: "REPLACE_ITEM", payload: { id, item } }),
+    []
+  );
   const clearCart = useCallback(() => dispatch({ type: "CLEAR_CART" }), []);
 
   const value = useMemo(
@@ -250,6 +281,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       updateQuantity,
       updateNotes,
       updateGiftNote,
+      replaceItem,
       clearCart,
     }),
     [
@@ -262,6 +294,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       updateQuantity,
       updateNotes,
       updateGiftNote,
+      replaceItem,
       clearCart,
     ]
   );

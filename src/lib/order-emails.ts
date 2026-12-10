@@ -20,6 +20,8 @@ import { sendTransactionalEmail } from "@/lib/email";
 import { EMAIL_LOGO_URL, SUPPORT_EMAIL, WHATSAPP_DISPLAY, whatsappUrl } from "@/lib/constants";
 import { adminUrl, siteUrl } from "@/lib/hosts";
 import { formatNaira } from "@/lib/package-utils";
+import { describeChange } from "@/lib/customisation";
+import type { PackageCustomisation } from "@/types";
 
 interface EmailLine {
   item_type: string;
@@ -28,6 +30,12 @@ interface EmailLine {
   quantity: number;
   price: number;
   gift_note: string | null;
+  customisation?: PackageCustomisation | null;
+}
+
+/** "Added 2 kg Rice (parboiled)" … — one line per change, or none. */
+function changeLines(line: EmailLine): string[] {
+  return (line.customisation?.changes ?? []).map(describeChange);
 }
 
 interface EmailOrder {
@@ -71,10 +79,14 @@ function linesHtml(lines: EmailLine[]): string {
       const note = line.gift_note
         ? `<div style="margin-top:6px;padding:8px 10px;background:${IVORY};border-left:2px solid ${GOLD};font-style:italic;color:${FOREST};font-size:13px;">Gift note: “${esc(line.gift_note)}”</div>`
         : "";
+      const changes = changeLines(line);
+      const changesHtml = changes.length
+        ? `<div style="margin-top:6px;font-size:13px;color:${MUTED};"><strong style="color:${FOREST};">Your changes</strong><br/>${changes.map(esc).join("<br/>")}</div>`
+        : "";
       return `
         <tr>
           <td style="padding:12px 0;border-bottom:1px solid #ece4d2;vertical-align:top;font-size:14px;color:${FOREST};">
-            ${label} <span style="color:${MUTED};">× ${esc(line.quantity)}</span>${note}
+            ${label} <span style="color:${MUTED};">× ${esc(line.quantity)}</span>${changesHtml}${note}
           </td>
           <td style="padding:12px 0;border-bottom:1px solid #ece4d2;vertical-align:top;text-align:right;white-space:nowrap;font-size:14px;color:${FOREST};">
             ${esc(formatNaira(Number(line.price) * Number(line.quantity)))}
@@ -116,7 +128,10 @@ function textLines(order: EmailOrder): string[] {
   return order.order_items.map((line) => {
     const size = line.option_label ? ` (${line.option_label})` : "";
     const note = line.gift_note ? `\n    Gift note: "${line.gift_note}"` : "";
-    return `- ${line.name}${size} x${line.quantity} — ${formatNaira(Number(line.price) * Number(line.quantity))}${note}`;
+    const changes = changeLines(line)
+      .map((c) => `\n    ${c}`)
+      .join("");
+    return `- ${line.name}${size} x${line.quantity} — ${formatNaira(Number(line.price) * Number(line.quantity))}${changes}${note}`;
   });
 }
 
@@ -195,11 +210,16 @@ function staffEmail(order: EmailOrder) {
 /** Send both emails for a just-paid order. Logs and swallows every failure. */
 export async function sendOrderPaidEmails(orderId: string): Promise<void> {
   try {
-    const { data, error } = await createAdminClient()
-      .from("orders")
-      .select("id, created_at, subtotal, delivery_fee, total_amount, customer_info, order_items(item_type, name, option_label, quantity, price, gift_note)")
-      .eq("id", orderId)
-      .single();
+    const read = (lineColumns: string) =>
+      createAdminClient()
+        .from("orders")
+        .select(`id, created_at, subtotal, delivery_fee, total_amount, customer_info, order_items(${lineColumns})`)
+        .eq("id", orderId)
+        .single();
+    const base = "item_type, name, option_label, quantity, price, gift_note";
+    let { data, error } = await read(`${base}, customisation`);
+    // Before migration 027 the column doesn't exist; the email still goes out.
+    if (error?.code === "42703" || error?.code === "PGRST204") ({ data, error } = await read(base));
     if (error || !data) throw error ?? new Error("order not found");
     const order = data as unknown as EmailOrder;
 

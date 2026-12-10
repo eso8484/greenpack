@@ -4,9 +4,10 @@ import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 import { useCart } from "@/hooks/useCart";
-import { formatNaira, GIFT_NOTE_MAX } from "@/lib/package-utils";
+import { formatNaira, GIFT_NOTE_MAX, sizeParam } from "@/lib/package-utils";
 import type { CartItem as CartItemType } from "@/types";
 import PackageArt from "@/components/packages/PackageArt";
+import CustomisationSummary from "@/components/packages/CustomisationSummary";
 import { IconGift, IconMinus, IconPlus, IconTrash } from "@/components/packages/icons";
 import { inputBase } from "@/components/packages/styles";
 
@@ -26,6 +27,11 @@ export default function CartItem({ item }: { item: CartItemType }) {
   const isPackage = item.type === "package";
   const [noteOpen, setNoteOpen] = useState(Boolean(item.giftNote) || item.packageCategory === "occasional");
   const max = isPackage ? 10 : 99;
+  const customised = isPackage && (item.customisation?.changes.length ?? 0) > 0;
+  const editHref =
+    item.packageSlug && item.optionLabel
+      ? `/packages/${item.packageSlug}?size=${sizeParam(item.optionLabel)}&edit=${encodeURIComponent(item.id)}`
+      : `/packages/${item.packageSlug ?? ""}`;
 
   return (
     <div className="flex gap-4 rounded-xl bg-ivory-50 p-4 shadow-soft ring-1 ring-forest/[0.06] dark:bg-forest-900 dark:ring-white/[0.06] dark:shadow-none sm:p-5">
@@ -60,8 +66,20 @@ export default function CartItem({ item }: { item: CartItemType }) {
             )}
             <p className="mt-1 text-sm text-ink-muted dark:text-ivory/60">
               {isPackage && item.optionLabel ? `${item.optionLabel} · ` : ""}
+              {customised ? "Customised · " : ""}
               Sold by {item.shopName}
             </p>
+            {customised && (
+              <>
+                <CustomisationSummary customisation={item.customisation} showPrice className="mt-2" />
+                <Link
+                  href={editHref}
+                  className="mt-1.5 inline-flex min-h-[32px] items-center text-sm font-semibold text-forest underline-offset-4 hover:underline dark:text-gold"
+                >
+                  Edit this box
+                </Link>
+              </>
+            )}
           </div>
           <button
             type="button"

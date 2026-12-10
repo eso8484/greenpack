@@ -59,6 +59,9 @@ export const ItemSchema = z.object({
   item_name: z.string().trim().min(1).max(120),
   quantity_text: z.string().trim().max(60),
   sort_order: z.number().int(),
+  // Migration 027: the priced item this line is made of, and how many units.
+  catalogue_item_id: z.string().uuid().nullish().transform((v) => v ?? null),
+  units: z.number().int().min(1, "Unit counts start at 1").max(999).nullish().transform((v) => v ?? null),
 });
 
 export const PackageSaveSchema = z
@@ -78,6 +81,18 @@ export const PackageSaveSchema = z
     }
     if (value.items.some((i) => i.option_id !== null && !ids.has(i.option_id))) {
       ctx.addIssue({ code: "custom", message: "An item refers to a size that isn't on this package", path: ["items"] });
+    }
+    // One item, one line per size: two lines of the same item would make a
+    // customer's "take it out" ambiguous.
+    const seen = new Set<string>();
+    for (const item of value.items) {
+      if (!item.catalogue_item_id) continue;
+      const key = `${item.option_id ?? "all"}:${item.catalogue_item_id}`;
+      if (seen.has(key)) {
+        ctx.addIssue({ code: "custom", message: `${item.item_name} is linked to the same priced item twice in one size`, path: ["items"] });
+        break;
+      }
+      seen.add(key);
     }
     if (value.package.category === "occasional" && !value.package.occasion) {
       ctx.addIssue({ code: "custom", message: "Occasional packages need an occasion (e.g. Birthday)", path: ["package", "occasion"] });
@@ -101,10 +116,10 @@ export function saveError(error: { code?: string; message?: string }) {
     return NextResponse.json({ success: false, error: message }, { status: 409 });
   }
   if (error.code === "23503") {
-    return NextResponse.json(
-      { success: false, error: "An item refers to a size that doesn't belong to this package." },
-      { status: 409 }
-    );
+    const message = /catalogue/i.test(error.message ?? "")
+      ? "A row is linked to an item that no longer exists. Pick another item for it."
+      : "An item refers to a size that doesn't belong to this package.";
+    return NextResponse.json({ success: false, error: message }, { status: 409 });
   }
   if (error.code === "23514") {
     return NextResponse.json(

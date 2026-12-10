@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import type { FoodPackage, PackageCategory } from "@/types";
+import type { CatalogueItem, FoodPackage, PackageCategory } from "@/types";
 import ImageUpload from "@/components/ui/ImageUpload";
 import PackageCard from "@/components/packages/PackageCard";
 import { siteUrl } from "@/lib/hosts";
+import { unitsFromQuantity } from "@/lib/units";
 
 /**
  * The package editor (build prompt §7): details and photo, the sizes and their
@@ -19,6 +20,10 @@ import { siteUrl } from "@/lib/hosts";
  * Quantities are free text exactly as the owner writes them ("5 kg",
  * "1 crate (30)"). A cell left unticked means that size does not include the
  * item — the brief's "None".
+ *
+ * A row can also be linked to a priced item from /admin/items, with a unit
+ * count per size (25 × "1 kg"). Linked rows are the ones customers can change —
+ * more, less, or none — at the item's price. Unlinked rows are always included.
  */
 
 interface EditorOption {
@@ -33,12 +38,16 @@ interface EditorOption {
 interface Cell {
   included: boolean;
   qty: string;
+  /** Units of the linked item this size holds — only used when the row is linked. */
+  units: string;
 }
 
 interface EditorRow {
   key: string;
   group: string;
   name: string;
+  /** The linked catalogue item, or "" for a fixed line. */
+  itemId: string;
   cells: Record<string, Cell>;
 }
 
@@ -124,12 +133,15 @@ function fromPackage(pkg: FoodPackage) {
     const key = `${item.groupLabel ?? ""}::${item.itemName}`;
     let row = index.get(key);
     if (!row) {
-      row = { key: uid(), group: item.groupLabel ?? "", name: item.itemName, cells: {} };
+      row = { key: uid(), group: item.groupLabel ?? "", name: item.itemName, itemId: "", cells: {} };
       index.set(key, row);
       rows.push(row);
     }
+    if (!row.itemId && item.catalogueItemId) row.itemId = item.catalogueItemId;
     const targets = item.optionId ? [item.optionId] : options.map((o) => o.id);
-    for (const optionId of targets) row.cells[optionId] = { included: true, qty: item.quantityText };
+    for (const optionId of targets) {
+      row.cells[optionId] = { included: true, qty: item.quantityText, units: item.units ? String(item.units) : "" };
+    }
   }
 
   const details: Details = {
@@ -161,6 +173,7 @@ export default function PackageEditorPage() {
     isNew ? [{ id: uid(), label: "Standard", serves: "", price: "", isDefault: true, isActive: true }] : []
   );
   const [rows, setRows] = useState<EditorRow[]>([]);
+  const [catalogue, setCatalogue] = useState<CatalogueItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
 
@@ -183,6 +196,35 @@ export default function PackageEditorPage() {
       cancelled = true;
     };
   }, [isNew, params.id]);
+
+  // The items a row can be linked to (all of them — hidden ones stay linkable
+  // so an existing link never silently disappears from the editor).
+  useEffect(() => {
+    fetch("/api/admin/items", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((json) => json.success && setCatalogue(json.data as CatalogueItem[]))
+      .catch(() => undefined);
+  }, []);
+  const catalogueById = useMemo(() => new Map(catalogue.map((c) => [c.id, c])), [catalogue]);
+
+  /** Link a row to an item, filling in unit counts that follow from the written quantities. */
+  const linkRow = (key: string, itemId: string) => {
+    setDirty(true);
+    const item = catalogueById.get(itemId);
+    setRows((list) =>
+      list.map((r) => {
+        if (r.key !== key) return r;
+        const cells = Object.fromEntries(
+          Object.entries(r.cells).map(([optionId, cell]) => {
+            if (!item || cell.units) return [optionId, cell];
+            const units = unitsFromQuantity(cell.qty, item.unitLabel);
+            return [optionId, { ...cell, units: units ? String(units) : "" }];
+          })
+        );
+        return { ...r, itemId, cells };
+      })
+    );
+  };
 
   // Warn before leaving with unsaved edits.
   useEffect(() => {
@@ -243,7 +285,8 @@ export default function PackageEditorPage() {
         key: uid(),
         group: list[list.length - 1]?.group ?? GROUPS[0],
         name: "",
-        cells: Object.fromEntries(options.map((o) => [o.id, { included: true, qty: "" }])),
+        itemId: "",
+        cells: Object.fromEntries(options.map((o) => [o.id, { included: true, qty: "", units: "" }])),
       },
     ]);
   };
@@ -258,7 +301,7 @@ export default function PackageEditorPage() {
     setRows((list) =>
       list.map((r) =>
         r.key === key
-          ? { ...r, cells: { ...r.cells, [optionId]: { ...(r.cells[optionId] ?? { included: false, qty: "" }), ...patch } } }
+          ? { ...r, cells: { ...r.cells, [optionId]: { ...(r.cells[optionId] ?? { included: false, qty: "", units: "" }), ...patch } } }
           : r
       )
     );
@@ -342,6 +385,8 @@ export default function PackageEditorPage() {
                 item_name: r.name.trim(),
                 quantity_text: r.cells[o.id]?.qty.trim() ?? "",
                 sort_order: (ri + 1) * 10,
+                catalogue_item_id: r.itemId || null,
+                units: r.itemId ? Number(r.cells[o.id]?.units) || null : null,
               }))
           ),
       };
@@ -533,7 +578,8 @@ export default function PackageEditorPage() {
               </button>
             </div>
             <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-              Tick the sizes that include an item and write its quantity. An unticked size leaves the item out.
+              Tick the sizes that include an item and write its quantity. An unticked size leaves the item out. Link a row to
+              a priced item (from Items &amp; prices) and give each size its unit count to let customers change it.
             </p>
             <datalist id="group-labels">
               {GROUPS.map((g) => (
@@ -560,6 +606,22 @@ export default function PackageEditorPage() {
                       </td>
                       <td className="py-2 pr-2">
                         <input className={`${input} min-w-[10rem]`} value={r.name} onChange={(e) => updateRow(r.key, { name: e.target.value })} placeholder="Rice (parboiled)" />
+                        <select
+                          aria-label={`Priced item for ${r.name || "this row"}`}
+                          value={r.itemId}
+                          onChange={(e) => linkRow(r.key, e.target.value)}
+                          className={`${input} mt-1.5 min-w-[10rem] text-xs`}
+                        >
+                          <option value="">Fixed — customers can&apos;t change it</option>
+                          {catalogue.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                              {c.unitLabel ? ` · per ${c.unitLabel}` : ""}
+                              {c.priceNgn ? "" : " · not priced"}
+                              {c.isActive ? "" : " · hidden"}
+                            </option>
+                          ))}
+                        </select>
                       </td>
                       {options.map((o) => {
                         const cell = r.cells[o.id] ?? { included: false, qty: "" };
@@ -581,6 +643,19 @@ export default function PackageEditorPage() {
                                 placeholder="qty"
                               />
                             </div>
+                            {r.itemId && cell.included && (
+                              <label className="mt-1.5 flex items-center gap-1.5 whitespace-nowrap text-xs text-gray-500">
+                                <input
+                                  inputMode="numeric"
+                                  aria-label={`Units of ${r.name || "item"} in ${o.label || "size"}`}
+                                  className={`${input} min-h-[32px] w-16 text-xs`}
+                                  value={cell.units}
+                                  onChange={(e) => updateCell(r.key, o.id, { units: e.target.value.replace(/[^\d]/g, "").slice(0, 3) })}
+                                  placeholder="?"
+                                />
+                                × {catalogueById.get(r.itemId)?.unitLabel || "unit"}
+                              </label>
+                            )}
                           </td>
                         );
                       })}

@@ -4,6 +4,8 @@ import { getPublicPackages } from "@/lib/packages";
 import { corePackages, occasionalPackages, toCardPackage } from "@/lib/package-utils";
 import { CoreRow, HomeHero, TrustStrip } from "@/components/packages/StorefrontSections";
 import OccasionRow from "@/components/packages/OccasionRow";
+import AssistantLauncher from "@/components/assistant/AssistantLauncher";
+import { assistantAvailable } from "@/lib/ai/config";
 
 // Lazy, so the marketplace homepage's client components (its hero carousel,
 // category rail, shop tiles — and the category and shop data they carry) are
@@ -22,13 +24,18 @@ const MarketplaceHome = dynamic(() => import("@/components/home/MarketplaceHome"
 export default async function Home() {
   if (!isFoodstuffOnly()) return <MarketplaceHome />;
 
-  const packages = await getPublicPackages();
+  const [packages, assistantOn] = await Promise.all([getPublicPackages(), assistantAvailable()]);
   const core = corePackages(packages).map(toCardPackage);
   const occasions = occasionalPackages(packages).map(toCardPackage);
+  const occasionNames = occasions.map((o) => o.occasion).filter((o): o is string => Boolean(o));
 
   return (
     <>
-      <HomeHero />
+      <HomeHero
+        assistant={
+          assistantOn && packages.length > 0 ? <AssistantLauncher variant="hero" occasions={occasionNames} /> : null
+        }
+      />
       <CoreRow packages={core} />
       {occasions.length > 0 && <OccasionRow packages={occasions} />}
       <TrustStrip />

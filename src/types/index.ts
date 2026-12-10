@@ -128,7 +128,8 @@ export interface CartItem {
   /**
    * Line id. For products and services it is the row's uuid; for a package it
    * is `pkg:<packageId>:<optionId>`, so adding the same size twice merges into
-   * one line rather than duplicating it.
+   * one line rather than duplicating it — plus `:<signature>` for a customised
+   * box, so only identical boxes merge.
    */
   id: string;
   type: CartItemType;
@@ -149,6 +150,16 @@ export interface CartItem {
   packageCategory?: import("./packages").PackageCategory;
   /** Printed on the card that goes in the box. */
   giftNote?: string;
+  /**
+   * A customised box (migration 027): the server-priced snapshot of what the
+   * customer changed. `price` already includes its surcharge; the line id
+   * carries a signature of it, so two different boxes never merge.
+   */
+  customisation?: import("./packages").PackageCustomisation;
+  /** The package size's own price, before any changes — for "₦X + changes". */
+  basePriceNgn?: number;
+  /** Set when the shopping assistant recommended this line (conversion tracking). */
+  aiRequestId?: string;
 }
 
 // === CHECKOUT ===
@@ -260,6 +271,9 @@ export interface OrderItem {
   package_option_id?: string | null;
   option_label?: string | null;
   gift_note?: string | null;
+  /** What the customer changed in the box (migration 027), priced by the server. */
+  customisation?: import("./packages").PackageCustomisation | null;
+  ai_request_id?: string | null;
 }
 
 // === COURIER & DELIVERY ===
