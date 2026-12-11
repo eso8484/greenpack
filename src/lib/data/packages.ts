@@ -24,9 +24,10 @@
  *
  * The item catalogue (migration 027) lives here too, because it is derived from
  * these same lists: every distinct item becomes one row of `catalogue_items`,
- * and each core line is linked to it with a unit count (`PACKS` below) so a
- * customer can change it. Catalogue prices are `null` for the same reason the
- * package prices are.
+ * and each line is linked to it with a unit count (`PACKS` and `GIFT_UNITS`
+ * below) so a customer can see its price and change it. Since migration 028
+ * (2026-12-11) every line of every live box is linked except the gift wrap.
+ * Catalogue prices are `null` for the same reason the package prices are.
  */
 import type { CatalogueItem, FoodPackage, PackageItem, PackageOption } from "@/types/packages";
 
@@ -115,47 +116,49 @@ const CORE_MATRIX: { group: string; rows: Row[] }[] = [
 ];
 
 // ── Occasional contents (§12, "Occasional package contents (by occasion)") ───
-// The brief gives quantities only where it names them; elsewhere the quantity is
-// left blank for the owner rather than made up.
+// The brief named quantities only for rice and oil. The rest are the quantities
+// the estimated prices of 2026-12-11 were built from, written down so a shopper
+// can see what each line's price buys (migration 028) — the owner's to change.
 const GIFT_GROUP = "In the gift box";
+const TEA_SET = "1 set (25 tea bags + 400 g chocolate drink)";
 const PRESENTATION: [string, string] = ["Gift wrap, ribbon and handwritten card", "Included"];
 
 const OCCASION_CONTENTS: Record<"birthday" | "festive" | "wedding" | "thankYou", [string, string][]> = {
   birthday: [
-    ["Biscuits and cookies", ""],
-    ["Chocolate", ""],
-    ["Juice or malt drinks", ""],
-    ["Popcorn", ""],
-    ["Groundnuts", ""],
-    ["Small cake mix", ""],
+    ["Biscuits and cookies", "5 packs"],
+    ["Chocolate", "2 bars"],
+    ["Juice or malt drinks", "6 bottles"],
+    ["Popcorn", "3 packs"],
+    ["Groundnuts", "1 jar"],
+    ["Small cake mix", "1 pack"],
   ],
   festive: [
     ["Rice", "10 kg"],
     ["Vegetable oil", "3 litres"],
-    ["Tomato paste", ""],
-    ["Seasoning cubes", ""],
-    ["Curry and thyme", ""],
-    ["Spices", ""],
-    ["Drinks", ""],
-    ["Biscuits", ""],
+    ["Tomato paste", "4 tins"],
+    ["Seasoning cubes", "2 packs"],
+    ["Curry and thyme", "1 each"],
+    ["Spices", "3 packs"],
+    ["Drinks", "7 bottles"],
+    ["Biscuits", "3 packs"],
   ],
   wedding: [
     ["Rice", "5 kg"],
-    ["Sugar", ""],
-    ["Powdered milk", ""],
-    ["Chocolate drink", ""],
-    ["Biscuits", ""],
-    ["Dates", ""],
-    ["Groundnuts", ""],
-    ["Drinks", ""],
+    ["Sugar", "1 kg"],
+    ["Powdered milk", "400 g"],
+    ["Chocolate drink", "400 g"],
+    ["Biscuits", "3 packs"],
+    ["Dates", "500 g"],
+    ["Groundnuts", "1 jar"],
+    ["Drinks", "5 bottles"],
   ],
   thankYou: [
-    ["Tea and chocolate drink", ""],
-    ["Biscuits", ""],
-    ["Groundnuts", ""],
-    ["Dates", ""],
-    ["Honey", ""],
-    ["Small sweet treat", ""],
+    ["Tea and chocolate drink", TEA_SET],
+    ["Biscuits", "3 packs"],
+    ["Groundnuts", "1 jar"],
+    ["Dates", "500 g"],
+    ["Honey", "1 jar"],
+    ["Small sweet treat", "1 treat"],
   ],
 };
 
@@ -175,9 +178,8 @@ const SOUP_CONTENTS: [string, string][] = [
 // ── Packs: how each core line is counted, so a customer can change it ────────
 // [unit, Single, Student (shared), Family, Large Family] — every count checked
 // against the §12 quantity it stands for (25 kg = 25 × "1 kg"; 1 crate (30) =
-// 2 × "half crate (15 eggs)"). An item missing here stays a fixed line until the
-// owner links it in admin: Powdered milk and the malt drink (400 g / 900 g /
-// 1.8 kg) have no common pack that is a real product, so none is invented.
+// 2 × "half crate (15 eggs)"). Powdered milk and the malt drink (400 g / 900 g /
+// 1.8 kg / 3.6 kg) match no common pack, so they are counted in 100 g (028).
 type Packs = [string, number | null, number | null, number | null, number | null];
 const PACKS: Record<string, Packs> = {
   "Rice (parboiled)": ["1 kg", 5, 12, 25, 50],
@@ -203,6 +205,8 @@ const PACKS: Record<string, Packs> = {
   "Seasoning cubes": ["pack", 1, 2, 3, 6],
   Salt: ["500 g", 1, 2, 2, 4],
   "Curry and thyme": ["curry + thyme (1 each)", 1, 2, 3, 5],
+  "Powdered milk": ["100 g", 4, 9, 18, 36],
+  "Chocolate or malt drink": ["100 g", 4, 9, 18, 36],
   "Tea bags": ["pack of 25", 1, 2, 4, 4],
   Sugar: ["500 g", 1, 2, 4, 8],
   "Margarine or spread": ["250 g", 1, 2, 4, 8],
@@ -253,9 +257,59 @@ const EXTRA_GROUPS: Record<string, string> = {
 };
 const TREATS_GROUP = "Treats and drinks";
 
-// Gift-box lines that name a core item with a countable quantity. Everything
-// else in the gift boxes has no quantity in the brief, so it stays fixed.
-const GIFT_UNITS: Record<string, number> = { "Vegetable oil|3 litres": 3 };
+// Units of the items that only the gift boxes hold (028).
+const GIFT_ITEM_UNITS: Record<string, string> = {
+  "Biscuits and cookies": "pack",
+  Chocolate: "bar",
+  "Juice or malt drinks": "bottle",
+  Popcorn: "pack",
+  Groundnuts: "jar",
+  "Small cake mix": "pack",
+  Spices: "pack",
+  Drinks: "bottle",
+  Biscuits: "pack",
+  Dates: "500 g",
+  "Tea and chocolate drink": "set",
+  Honey: "jar",
+  "Small sweet treat": "treat",
+};
+
+// A gift line that names a core item is linked to that item, so it is priced the
+// same everywhere; the gift-only duplicate stays in the catalogue (ids are
+// positional) but switched off.
+const LINK_AS: Record<string, string> = {
+  Rice: "Rice (parboiled)",
+  "Tomato paste": "Tomato paste (tin)",
+  "Chocolate drink": "Chocolate or malt drink",
+};
+const RETIRED = new Set(Object.keys(LINK_AS));
+
+// Units of each gift-box line, by "item|quantity" (028).
+const GIFT_UNITS: Record<string, number> = {
+  "Biscuits and cookies|5 packs": 5,
+  "Chocolate|2 bars": 2,
+  "Juice or malt drinks|6 bottles": 6,
+  "Popcorn|3 packs": 3,
+  "Groundnuts|1 jar": 1,
+  "Small cake mix|1 pack": 1,
+  "Rice|10 kg": 10,
+  "Vegetable oil|3 litres": 3,
+  "Tomato paste|4 tins": 4,
+  "Seasoning cubes|2 packs": 2,
+  "Curry and thyme|1 each": 1,
+  "Spices|3 packs": 3,
+  "Drinks|7 bottles": 7,
+  "Biscuits|3 packs": 3,
+  "Rice|5 kg": 5,
+  "Sugar|1 kg": 2,
+  "Powdered milk|400 g": 4,
+  "Chocolate drink|400 g": 4,
+  "Dates|500 g": 1,
+  "Drinks|5 bottles": 5,
+  [`Tea and chocolate drink|${TEA_SET}`]: 1,
+  "Honey|1 jar": 1,
+  "Small sweet treat|1 treat": 1,
+};
 
 /**
  * The launch catalogue: every distinct item named anywhere above, in the order
@@ -270,12 +324,12 @@ export const SEED_CATALOGUE: CatalogueItem[] = (() => {
     seen.set(name, {
       id: C(n),
       name,
-      unitLabel: PACKS[name]?.[0] ?? "",
+      unitLabel: PACKS[name]?.[0] ?? GIFT_ITEM_UNITS[name] ?? "",
       priceNgn: null,
       groupLabel: EXTRA_GROUPS[name] ?? group,
       aliases: ALIASES[name] ?? [],
       isAddable: true,
-      isActive: true,
+      isActive: !RETIRED.has(name),
       sortOrder: n * 10,
     });
   };
@@ -301,7 +355,7 @@ function item(
   itemSeq += 1;
   // Linked only when the unit count is known: a line with no count cannot be
   // changed, because there is nothing to take one unit away from.
-  const catalogueItemId = units ? CATALOGUE_ID_BY_NAME.get(itemName) ?? null : null;
+  const catalogueItemId = units ? CATALOGUE_ID_BY_NAME.get(LINK_AS[itemName] ?? itemName) ?? null : null;
   return {
     id: I(itemSeq),
     packageId,

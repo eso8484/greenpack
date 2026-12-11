@@ -2,7 +2,9 @@
 /**
  * Prints the SQL seed for the item catalogue and the package-line links
  * (migration 027) from src/lib/data/packages.ts — the one source both the mock
- * path and the database seed come from.
+ * path and the database seed come from. 027 was generated before 028 itemised
+ * the boxes; the data file now holds the post-028 state, so today's output is
+ * 027 + 028 combined — never paste it back into 027.
  *
  *   node scripts/generate-package-seed.mjs > /tmp/seed.sql
  *

@@ -258,6 +258,25 @@ export default function PackageDetail({
   const priceLabel = total ? formatNaira(total) : null;
   const changeCount = preview?.changes.length ?? 0;
 
+  // Every priced line shows its price, so the total has to be visibly their sum.
+  // `baseItemsNgn` is the box as sold at today's item prices; the package price
+  // may differ from it (gift wrap, packing, or a package saving) and that
+  // difference is shown as its own line. With the changes priced exactly as the
+  // server prices them (`preview`), items + that line is the box — except when
+  // more was taken out than added, where the swap rule holds the box at the
+  // package price and the gap is shown as unused credit.
+  const baseItemsNgn = useMemo(() => {
+    let sum = 0;
+    for (const [itemId, units] of base) {
+      const price = byId.get(itemId)?.priceNgn;
+      if (typeof price === "number") sum += units * price;
+    }
+    return sum;
+  }, [base, byId]);
+  const itemsNgn = baseItemsNgn + (preview?.addedNgn ?? 0) - (preview?.removedNgn ?? 0);
+  const adjustmentNgn = option?.priceNgn ? option.priceNgn - baseItemsNgn : 0;
+  const adjustmentLabel = pkg.category === "occasional" ? "Gift wrap, ribbon and card" : "Packing and box";
+
   const startEditing = () => {
     setEditing(true);
     requestAnimationFrame(() => insideRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
@@ -293,7 +312,8 @@ export default function PackageDetail({
   /** One line of "What's inside", with controls while editing. */
   const renderLine = (line: PackageItem, seen: Set<string>) => {
     const itemId = line.catalogueItemId;
-    const controllable = changeable(line) && itemId !== null && !seen.has(itemId);
+    const firstOfItem = itemId !== null && !seen.has(itemId);
+    const controllable = changeable(line) && firstOfItem;
     if (itemId) seen.add(itemId);
     const item = itemId ? byId.get(itemId) : undefined;
     const from = itemId ? base.get(itemId) ?? 0 : 0;
@@ -301,22 +321,42 @@ export default function PackageDetail({
     const changed = controllable && now !== from;
     const removed = changed && now === 0;
     const qty = changed && item ? (removed ? "Taken out" : formatUnits(now, item.unitLabel)) : line.quantityText;
+    // A line is priced when it is counted in units of a priced item — whether or
+    // not customising is switched on. A second line of the same item is folded
+    // into the first, as the controls are.
+    const unitPrice = item && line.units && firstOfItem ? (item.priceNgn as number) : null;
 
-    // Editing: one compact row — name (and what it usually is), then the control.
+    // Editing: one compact row — name, then its price per unit and what this line
+    // comes to (both live), then the control.
     if (editing) {
       return (
-        <li key={line.id} className="flex min-h-[44px] items-center gap-3 text-[15px]">
+        <li key={line.id} className="flex min-h-[52px] items-center gap-3 text-[15px]">
           <div className="min-w-0 flex-1">
             <p className={removed ? "text-ink-muted line-through dark:text-ivory/45" : "text-ink-soft dark:text-ivory/85"}>
               {line.itemName}
             </p>
-            {changed && (
-              <p className="text-[11px] text-gold-700 dark:text-gold">
-                {removed ? "Taken out" : "Changed"} · usually {line.quantityText}
+            {unitPrice !== null && item ? (
+              <p className="text-[12px] leading-snug tabular-nums text-ink-muted dark:text-ivory/55">
+                {formatNaira(unitPrice)} per {perUnit(item.unitLabel)}
+                {!removed && (
+                  <>
+                    {" · "}
+                    <span className={`font-semibold ${changed ? "text-gold-700 dark:text-gold" : "text-forest dark:text-ivory"}`}>
+                      {formatNaira(now * unitPrice)}
+                    </span>
+                  </>
+                )}
+                {changed && (
+                  <span className="text-gold-700 dark:text-gold">
+                    {" · "}
+                    {removed ? "taken out" : "usually"} {line.quantityText} ({formatNaira(from * unitPrice)})
+                  </span>
+                )}
               </p>
-            )}
-            {!controllable && line.quantityText && (
-              <p className="text-[11px] text-ink-muted dark:text-ivory/50">{line.quantityText} · always included</p>
+            ) : (
+              line.quantityText && (
+                <p className="text-[12px] text-ink-muted dark:text-ivory/50">{line.quantityText} · always included</p>
+              )
             )}
           </div>
           {controllable && item ? (
@@ -375,6 +415,16 @@ export default function PackageDetail({
               {qty}
             </span>
           </>
+        )}
+        {unitPrice !== null && (
+          <span
+            title={item ? `${formatNaira(unitPrice)} per ${perUnit(item.unitLabel)}` : undefined}
+            className={`w-[5.25rem] shrink-0 text-right tabular-nums ${
+              removed ? "text-ink-muted dark:text-ivory/45" : "text-ink-soft dark:text-ivory/80"
+            }`}
+          >
+            {removed ? "—" : formatNaira(now * unitPrice)}
+          </span>
         )}
       </li>
     );
@@ -642,7 +692,7 @@ export default function PackageDetail({
           </p>
 
           {editing && (
-            <div className="mt-6 grid grid-cols-1 gap-x-8 gap-y-4 rounded-xl bg-ivory-50 p-4 ring-1 ring-forest/[0.08] dark:bg-forest-900 dark:ring-white/[0.08] md:grid-cols-[1fr_auto] md:p-5">
+            <div className="mt-6 grid grid-cols-1 gap-x-8 gap-y-4 rounded-xl bg-ivory-50 p-4 ring-1 ring-forest/[0.08] dark:bg-forest-900 dark:ring-white/[0.08] md:grid-cols-[minmax(0,1fr)_20rem] md:p-5">
               <ItemPicker
                 items={addable}
                 unitsInBox={unitsOf}
@@ -653,15 +703,17 @@ export default function PackageDetail({
                   toast.success(`${item.name} added`, { description: `${formatUnits(next, item.unitLabel)} in your box` });
                 }}
               />
-              <PriceBreakdown
-                base={option?.priceNgn ?? null}
-                added={preview?.addedNgn ?? 0}
-                removed={preview?.removedNgn ?? 0}
-                total={total}
+              <BoxTotal
+                itemsNgn={itemsNgn}
+                adjustmentNgn={adjustmentNgn}
+                adjustmentLabel={adjustmentLabel}
+                packageNgn={option?.priceNgn ?? null}
+                totalNgn={total}
               />
               <p className="text-xs leading-relaxed text-ink-muted dark:text-ivory/55 md:col-span-2">
-                Use + and − on any item with a price, take things out, or add more from the list. What you take out
-                pays for what you add — and your box never costs less than the package.
+                Every item shows its price, and your total is what&apos;s in the box. Press + and the total goes up by
+                that item&apos;s price. What you take out pays for what you add — a box never costs less than its
+                package.
               </p>
             </div>
           )}
@@ -693,11 +745,19 @@ export default function PackageDetail({
                       const item = byId.get(id);
                       if (!item) return null;
                       const units = wanted[id] ?? 0;
+                      const unitPrice = item.priceNgn as number;
                       return editing ? (
-                        <li key={id} className="flex min-h-[44px] items-center gap-3 text-[15px]">
+                        <li key={id} className="flex min-h-[52px] items-center gap-3 text-[15px]">
                           <div className="min-w-0 flex-1">
                             <p className="text-ink-soft dark:text-ivory/85">{item.name}</p>
-                            <p className="text-[11px] text-gold-700 dark:text-gold">Added</p>
+                            <p className="text-[12px] leading-snug tabular-nums text-ink-muted dark:text-ivory/55">
+                              {formatNaira(unitPrice)} per {perUnit(item.unitLabel)}
+                              {" · "}
+                              <span className="font-semibold text-gold-700 dark:text-gold">
+                                {formatNaira(units * unitPrice)}
+                              </span>
+                              <span className="text-gold-700 dark:text-gold"> · added</span>
+                            </p>
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
                             <Stepper
@@ -731,12 +791,32 @@ export default function PackageDetail({
                           <span className="shrink-0 font-medium tabular-nums text-gold-700 dark:text-gold">
                             {formatUnits(units, item.unitLabel)}
                           </span>
+                          <span
+                            title={`${formatNaira(unitPrice)} per ${perUnit(item.unitLabel)}`}
+                            className="w-[5.25rem] shrink-0 text-right tabular-nums text-ink-soft dark:text-ivory/80"
+                          >
+                            {formatNaira(units * unitPrice)}
+                          </span>
                         </li>
                       );
                     })}
                   </ul>
                 </div>
               )}
+            </div>
+          )}
+          {/* The sum, under the lines it adds up — live as the box changes. */}
+          {total !== null && (lineCount > 0 || addedIds.length > 0) && (
+            <div className="mt-10 flex md:justify-end">
+              <div className="w-full rounded-xl bg-ivory-50 p-4 ring-1 ring-forest/[0.08] dark:bg-forest-900 dark:ring-white/[0.08] md:w-[24rem]">
+                <BoxTotal
+                  itemsNgn={itemsNgn}
+                  adjustmentNgn={adjustmentNgn}
+                  adjustmentLabel={adjustmentLabel}
+                  packageNgn={option?.priceNgn ?? null}
+                  totalNgn={total}
+                />
+              </div>
             </div>
           )}
           <p className="mt-10 text-xs leading-relaxed text-ink-muted dark:text-ivory/50">
@@ -834,43 +914,67 @@ function Stepper({
   );
 }
 
-/** Package price, what the changes add and take out, and the box total. */
-function PriceBreakdown({
-  base,
-  added,
-  removed,
-  total,
+/** "1 kg" → "kg", so a price reads "₦1,900 per kg"; "500 g", "tin" unchanged. */
+function perUnit(unitLabel: string): string {
+  return unitLabel.trim().replace(/^1\s+(?=[a-z])/i, "") || "unit";
+}
+
+/**
+ * The box total as the sum of its parts: the items (each priced on its line),
+ * the package's own difference from them (gift wrap, packing, or a saving), and
+ * — only when more was taken out than added — the credit the swap rule keeps,
+ * because a box never costs less than its package. The rows always add up to
+ * the total shown, which is the server's price for the same box.
+ */
+function BoxTotal({
+  itemsNgn,
+  adjustmentNgn,
+  adjustmentLabel,
+  packageNgn,
+  totalNgn,
 }: {
-  base: number | null;
-  added: number;
-  removed: number;
-  total: number | null;
+  itemsNgn: number;
+  adjustmentNgn: number;
+  adjustmentLabel: string;
+  packageNgn: number | null;
+  totalNgn: number | null;
 }) {
-  if (base === null || total === null) return null;
-  const credit = Math.min(removed, added);
+  if (packageNgn === null || totalNgn === null) return null;
+  const credit = totalNgn - (itemsNgn + adjustmentNgn);
+  const row = "text-ink-muted dark:text-ivory/60";
+  const value = "text-right text-forest dark:text-ivory";
   return (
     <dl className="grid min-w-[14rem] grid-cols-[1fr_auto] gap-x-6 gap-y-1 text-sm tabular-nums" aria-live="polite">
-      <dt className="text-ink-muted dark:text-ivory/60">Package</dt>
-      <dd className="text-right text-forest dark:text-ivory">{formatNaira(base)}</dd>
-      {added > 0 && (
+      <dt className={row}>Items</dt>
+      <dd className={value}>{formatNaira(itemsNgn)}</dd>
+      {adjustmentNgn > 0 && (
         <>
-          <dt className="text-ink-muted dark:text-ivory/60">Added</dt>
-          <dd className="text-right text-forest dark:text-ivory">+{formatNaira(added)}</dd>
+          <dt className={row}>{adjustmentLabel}</dt>
+          <dd className={value}>{formatNaira(adjustmentNgn)}</dd>
+        </>
+      )}
+      {adjustmentNgn < 0 && (
+        <>
+          <dt className={row}>Package saving</dt>
+          <dd className={value}>−{formatNaira(-adjustmentNgn)}</dd>
         </>
       )}
       {credit > 0 && (
         <>
-          <dt className="text-ink-muted dark:text-ivory/60">Taken out</dt>
-          <dd className="text-right text-forest dark:text-ivory">−{formatNaira(credit)}</dd>
+          <dt className="text-gold-700 dark:text-gold">Credit not yet used</dt>
+          <dd className="text-right text-gold-700 dark:text-gold">{formatNaira(credit)}</dd>
         </>
       )}
-      <dt className="border-t border-forest/10 pt-1 font-semibold text-forest dark:border-white/10 dark:text-ivory">Your box</dt>
+      <dt className="border-t border-forest/10 pt-1 font-semibold text-forest dark:border-white/10 dark:text-ivory">
+        Your box
+      </dt>
       <dd className="border-t border-forest/10 pt-1 text-right font-semibold text-forest dark:border-white/10 dark:text-ivory">
-        {formatNaira(total)}
+        {formatNaira(totalNgn)}
       </dd>
-      {removed > added && (
-        <dd className="col-span-2 pt-1 text-xs text-gold-700 dark:text-gold">
-          {formatNaira(removed - added)} of credit left — add something to use it.
+      {credit > 0 && (
+        <dd className="col-span-2 pt-1 text-xs leading-relaxed text-gold-700 dark:text-gold">
+          You took out more than you added. A box never costs less than its package ({formatNaira(packageNgn)}), so
+          add items worth up to {formatNaira(credit)} at no extra cost.
         </dd>
       )}
     </dl>

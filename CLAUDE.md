@@ -154,6 +154,7 @@ supabase/
   └── 025_packages.sql                             # packages/options/items + seed, admin_upsert_package(), order-line columns, idempotency key (applied in prod)
   └── 026_orders_server_writes.sql                 # customers lose INSERT/UPDATE on orders + order_items — deploy the code FIRST (applied in prod)
   └── 027_customisation_and_assistant.sql          # catalogue_items (unpriced seed), package_items links, order snapshot, store_settings, ai_requests (applied in prod)
+  └── 028_itemized_boxes.sql                       # every live line linked (milk/malt per 100 g, gift lines with quantities) — apply WITH the repricing
 ```
 
 `src/lib/vendor-identity.ts` — the one home for the split vendor/customer identity rule (see
@@ -320,6 +321,19 @@ assumed contents, because their lines have no quantities. Every change was writt
 the write only touched rows whose price was still NULL. The same transaction switched
 `assistant_enabled` **on**; shoppers still see no assistant until `AI_MODEL` is configured.
 
+**Then every box was itemised (migration 028, same day).** The owner's ask: "people will not just
+accept the total price you present … show them the price of every item … if they add 2, the total
+price changes, and the total price by that item also changes". So every line of every live box now
+points at a priced item: milk and the malt drink are counted in **100 g** (₦1,150 / ₦1,100), and the
+gift-box lines carry the quantities their estimates were built from (5 packs of biscuits, 2 bars…),
+gift lines naming a core item point at that item (rice, tomato paste, seasoning, curry and thyme,
+sugar, milk, chocolate drink), and the three gift-only duplicates are switched off. Each box's price
+became **exactly the sum of its items** (Single ₦79,400, Student ₦185,250, Family ₦333,700, Large
+Family ₦662,900), plus **₦3,500 gift wrap, ribbon and card** on the gift boxes (Birthday ₦31,700,
+Festive ₦62,600, Wedding ₦42,400, Thank You ₦27,600). 028 sets no prices, but milk and malt change
+unit in it, so in production it must run in **one transaction with the repricing** (each price
+update guarded on the value it replaces, audit rows `price.estimate`).
+
 
 ### Orders are server-written (migration 026)
 Before 026, RLS let a signed-in customer INSERT an order with any total/payment_status, UPDATE every
@@ -355,8 +369,15 @@ may take items out, change amounts, and add items from a priced list. Owner swit
   Strict for add-to-cart and orders (any unhonourable change refuses, naming the item); lenient for the
   cart sweep (drops the change, reports it under `changed`). Prices for changes come **only from the
   database** (`requireDatabase`), never the seed.
+- **Every line shows its price** (`PackageDetail`), customising on or off: the amount and what it
+  comes to in the list, and while changing the box the price per unit ("₦1,900 per kg") and the
+  line's live total. Under the list, `BoxTotal` adds it up: **Items** (the box at today's item prices,
+  ± the priced changes) + the package's own difference from them (**Gift wrap, ribbon and card** /
+  **Packing and box**, or **Package saving** when negative) + **Credit not yet used** (only when more
+  was taken out than added — the swap rule's floor) = **Your box**, which is the server's price for
+  the same box. So the rows always add up, even after the owner reprices an item but not its box.
 - **Where it shows.** `PackageDetail` (Change what's inside: inline − amount + controls, ItemPicker
-  combobox with search + browse, price breakdown, `?edit=<cartLineId>` from the cart's "Edit this box",
+  combobox with search + browse, `BoxTotal`, `?edit=<cartLineId>` from the cart's "Edit this box",
   `?draft=1` from the assistant), cart line id `pkg:<pkg>:<opt>:<signature>`, `order_items.customisation`
   (server snapshot; `price` includes the surcharge), packing slip (Leave out / More / Less / Added tags,
   "usually …"), emails, order history, admin queue badge.
@@ -1432,6 +1453,7 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `scripts/generate-package-seed.mjs` / `scripts/assistant-evals.mjs` | SQL seed for 027 from the TS data / the assistant's scenario evals |
 | `supabase/migrations/026_orders_server_writes.sql` | Customers can't write orders directly. **Deploy the code first, then apply** |
 | `supabase/migrations/027_customisation_and_assistant.sql` | Catalogue, links, snapshot column, switches, AI ledger. Additive — safe before the code |
+| `supabase/migrations/028_itemized_boxes.sql` | Links every live line to a priced item (milk/malt in 100 g, gift lines with quantities). Data only; apply with the repricing |
 | `supabase/migrations/022_shop_image_outreach.sql` | Image-outreach send ledger — RLS enabled with no policies; one row per email actually sent. **Apply before deploying `/admin/outreach`** |
 
 ## Goals Folder Workflow

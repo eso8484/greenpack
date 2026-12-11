@@ -44,17 +44,17 @@ export default async function PackagePage({ params, searchParams }: Params) {
     readCatalogue(),
     assistantAvailable(),
   ]);
-  // Only what can actually change the box: priced, active items. Prices come
-  // from the database alone — the seed fallback prices nothing.
-  const changeableItems =
-    settings.customisationEnabled && catalogue.fromDatabase ? catalogue.items.filter(isChangeable) : [];
+  // Priced, active items: what each line of the box is worth (shown on every
+  // line, whether or not customising is switched on) and what can be added.
+  // Prices come from the database alone — the seed fallback prices nothing.
+  const pricedItems = catalogue.fromDatabase ? catalogue.items.filter(isChangeable) : [];
 
   return (
     <PackageDetail
       pkg={pkg}
       initialSize={typeof size === "string" ? size : undefined}
-      catalogue={changeableItems}
-      customisationEnabled={settings.customisationEnabled && changeableItems.length > 0}
+      catalogue={pricedItems}
+      customisationEnabled={settings.customisationEnabled && pricedItems.length > 0}
       assistantOn={assistantOn}
       editLineId={typeof edit === "string" ? edit : undefined}
       fromAssistant={draft === "1"}
