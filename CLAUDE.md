@@ -289,7 +289,9 @@ are inline SVG (`components/packages/icons.tsx`).
   or the icon renders as its text name. The script keeps only names in **Google's current** icon list,
   so a name Google has retired renders as text even after a re-run: `auto_awesome` (now `wand_stars`)
   and `expand_more` (now `keyboard_arrow_down`) did exactly that until 2026-12-11 — the admin chooser
-  showed "AUTO_AWESOME" and the help widget's FAQ rows showed "expand_more".
+  showed "AUTO_AWESOME" and the help widget's FAQ rows showed "expand_more". The script also stamps the font's
+  content hash into its URL in `globals.css` (`…woff2?v=<hash>`): with one fixed filename, a tab left
+  open across the deploy drew the new name with the old font ("WAND_☆S" — the old subset had `star`).
 - Header/footer use `public/brand/gpd-mark-128.png` (7 KB), not the 312 KB `logo.png` (kept for emails/OG).
 - `SupportWidget` is loaded with `next/dynamic` (`ssr:false`).
 - There is **no root `loading.tsx`** on purpose: with one, the shell streams before `notFound()` runs and

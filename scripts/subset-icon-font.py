@@ -8,7 +8,8 @@ Why: the full variable font is ~4 MB. Every icon rendered with the
 lock glyph), so a subset must keep exactly the ligatures in use — and an icon
 added later that is NOT in the subset renders as its plain-text name.
 
-**Re-run this after adding a new icon name anywhere in src/.**
+**Re-run this after adding a new icon name anywhere in src/.** It also stamps the
+font's content hash into its URL in src/app/globals.css (see stamp_css).
 
 How it works:
   1. downloads Google's official list of Material Symbols names;
@@ -111,7 +112,35 @@ def main() -> int:
 
     OUT.write_bytes(font)
     print(f"wrote {OUT.relative_to(ROOT)} ({len(font):,} bytes)")
+    stamp_css(font)
     return 0
+
+
+def stamp_css(font: bytes) -> None:
+    """Point globals.css at this exact file: `…woff2?v=<content hash>`.
+
+    The file keeps one name, so without the stamp a browser that still holds the
+    previous subset (a tab left open across a deploy, a cache that skipped its
+    revalidation) pairs new markup with old glyphs — and a new icon name prints as
+    text, or worse, half of it does ("WAND_☆S": the old subset had `star`).
+    A changed stamp changes the CSS, and so the URL every fresh page asks for.
+    """
+    import hashlib
+
+    version = hashlib.sha256(font).hexdigest()[:10]
+    css = ROOT / "src" / "app" / "globals.css"
+    text = css.read_text()
+    stamped, count = re.subn(
+        r"/fonts/material-symbols-outlined\.woff2(?:\?v=[0-9a-f]+)?",
+        f"/fonts/material-symbols-outlined.woff2?v={version}",
+        text,
+    )
+    if count != 1:
+        print(f"globals.css: expected one icon font URL, found {count} — not stamped", file=sys.stderr)
+        return
+    if stamped != text:
+        css.write_text(stamped)
+    print(f"stamped {css.relative_to(ROOT)} with ?v={version}")
 
 
 if __name__ == "__main__":
