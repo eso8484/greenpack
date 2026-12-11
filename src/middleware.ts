@@ -2,6 +2,15 @@ import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import { adminUrl, isAdminHost, isCourierHost, isVendorHost, siteUrl } from "@/lib/hosts";
 import { isFoodstuffOnly } from "@/lib/storefront-mode";
+import {
+  ADMIN_SEEN_COOKIE,
+  ADMIN_SEEN_COOKIE_OPTIONS,
+  ADMIN_VERIFY_PATH,
+  consoleSessionVerdict,
+  safeAdminRedirect,
+  seenCookieValue,
+  sessionClaims,
+} from "@/lib/mfa";
 
 // Routes that require authentication (any role).
 // `/vendor/register` is public — both guests and signed-in users land on the
@@ -193,9 +202,19 @@ function isAdminHostPathAllowed(pathname: string): boolean {
 //
 //   Door A  the gate cookie  — this browser was granted access, long ago
 //   Door B  the Supabase session + ROLE_REQUIRED["/admin"] — this session is an admin
+//   Door C  the phone — that session was upgraded to `aal2` by a code from
+//           Google Authenticator (see the end of the role check, and src/lib/mfa.ts)
 //
-// Door B is the existing hideIfUnauthorized behaviour and is untouched. Door A is
-// the cookie set by visiting /gate/<secret> once per device. Clearing the cookie
+// B and C do not last for ever: a console session must be under 12 hours old and
+// used within the last hour, or it is signed out and asks for both again (the
+// limits live in src/lib/mfa.ts). And opening the door link always ends whatever
+// console session the browser held, so enrolling a browser always shows the form.
+//
+// Door B is the role check below. Off this host it is hideIfUnauthorized's 404;
+// on this host, past door A, it sends the visitor to the sign-in form instead
+// (signing a non-admin account out first) — a device that holds the key is the
+// owner's, and a 404 there only made the console look broken. Door A is the
+// cookie set by visiting /gate/<secret> once per device. Clearing the cookie
 // locks an admin out; revoking the session is a separate act. Both must hold.
 //
 // An unset ADMIN_GATE_SECRET locks the console rather than opening it — the
@@ -404,6 +423,46 @@ export async function middleware(request: NextRequest) {
     return response;
   };
 
+  // The admin host, past the device gate: send the visitor to the console's own
+  // sign-in form, signed out of this host. Used for a session that is not an
+  // admin's (nothing on this host serves it — while it lived here every path
+  // answered 404 and /login bounced away, so the wrong account was stuck), for an
+  // admin session past the console's time limits, and on every visit to the door
+  // link.
+  //
+  // The session is ended at the Auth server too — scope "local", this sign-in
+  // only, never "global", which would sign the account out of every host — so a
+  // forgotten console sign-in cannot be revived from a copy of its cookies. That
+  // call is best-effort and bounded; the cookies are then expired outright
+  // whatever it did, because `auth.signOut()` keeps them when its network call
+  // fails, and a kept cookie here would loop straight back. Host-only cookies,
+  // so the same account's storefront session is untouched.
+  const signOutOfConsole = async (redirectPath: string, reason: "not_admin" | "expired" | null) => {
+    if (user) {
+      await Promise.race([
+        supabase.auth.signOut({ scope: "local" }).catch(() => undefined),
+        new Promise((resolve) => setTimeout(resolve, 3000)),
+      ]);
+    }
+    const url = request.nextUrl.clone();
+    url.pathname = "/login";
+    url.search = "";
+    url.searchParams.set("redirect", redirectPath);
+    if (reason) url.searchParams.set("error", reason);
+    const response = withAuthCookies(NextResponse.redirect(url));
+    const names = new Set([
+      ...request.cookies.getAll().map((c) => c.name),
+      ...supabaseResponse.cookies.getAll().map((c) => c.name),
+    ]);
+    for (const name of names) {
+      if (name.startsWith("sb-") && name.includes("-auth-token")) {
+        response.cookies.set(name, "", { path: "/", maxAge: 0 });
+      }
+    }
+    response.cookies.set(ADMIN_SEEN_COOKIE, "", { path: "/", maxAge: 0 });
+    return response;
+  };
+
   // The vendor host has no landing page of its own. Serving one via rewrite would
   // make the vendor dashboard reachable at a path indistinguishable from the
   // customer homepage, which in turn would force the shared chrome component to
@@ -461,19 +520,13 @@ export async function middleware(request: NextRequest) {
     if (pathname === ADMIN_GATE_PATH || pathname.startsWith(`${ADMIN_GATE_PATH}/`)) {
       const provided = pathname.slice(ADMIN_GATE_PATH.length + 1);
       if (secret && provided && gateSafeEqual(provided, secret)) {
-        const url = request.nextUrl.clone();
-        // Land on /login?redirect=/admin, not on /admin. A freshly enrolled
-        // browser is usually signed out on this host, and /admin without an
-        // admin session is a deliberate 404 (hideIfUnauthorized) — so going
-        // straight there greets a *successful* enrolment with "page not found",
-        // which reads as the gate having failed. /login is right either way:
-        // signed out it renders the form, and a signed-in admin is forwarded on
-        // by the guest-only bounce, which this host deliberately does not exempt.
-        // This is the same URL the customer-host hand-off uses.
-        url.pathname = "/login";
-        url.search = "?redirect=/admin";
-        const res = withAuthCookies(NextResponse.redirect(url));
-        // Set AFTER withAuthCookies() so the two never contend for the response.
+        // Land on /login?redirect=/admin — always the form. Whatever console
+        // session this browser still held ends here: the door link proves the
+        // device, never the person, so it must not walk an old sign-in straight
+        // back in (the owner saw exactly that from a profile signed in months
+        // before). The person then signs in and enters the code.
+        const res = await signOutOfConsole("/admin", null);
+        // Set AFTER the sign-out's cookies so the two never contend for the response.
         res.cookies.set(ADMIN_GATE_COOKIE, await adminGateValue(secret), {
           httpOnly: true,
           secure: true,
@@ -504,8 +557,8 @@ export async function middleware(request: NextRequest) {
   }
 
   // Close the admin host. There is no `/dashboard` equivalent to send people to —
-  // `/admin` is the one destination that produces a useful next step, and for a
-  // signed-out visitor it 404s by way of hideIfUnauthorized, which is the point.
+  // `/admin` is the one destination that produces a useful next step: the console
+  // for an admin, the sign-in form for anyone else who got past the gate.
   //
   // This runs on the *incoming* pathname, so `/` on this host is judged as `/`
   // (not allowed, no rewrite target) and is swept up here exactly like `/browse`.
@@ -569,17 +622,18 @@ export async function middleware(request: NextRequest) {
       .eq("id", user.id)
       .single();
 
-    // The admin host is the only closed host /login is not exempted on, so it is
-    // the only one where this bounce can fire somewhere other than the customer
-    // site — and two of its outcomes leave the host entirely. A signed-in
-    // non-admin belongs on the storefront, and an admin whose session lives on the
-    // customer host is a guest on the admin host, so he needs the host's own
-    // sign-in door. Both return an absolute URL rather than a cloned same-host
-    // path, for the same reason rule 6 exists for vendors and couriers.
+    // The admin host is the only closed host /login is not exempted on. A signed-
+    // in admin is forwarded to /admin below. Anyone else is signed out of this
+    // host and shown the form again, told why — this used to send them to the
+    // storefront instead, which left the wrong account stuck on the console: the
+    // form unreachable, every other path a 404. Only a device past the gate gets
+    // this far, so saying "not an admin" tells a stranger nothing.
+    //
+    // An admin whose session lives on the customer host is a guest on the admin
+    // host, so he needs the host's own sign-in door — an absolute URL, for the
+    // same reason rule 6 exists for vendors and couriers.
     if (onAdminHost && profile?.role !== "admin") {
-      return withAuthCookies(
-        NextResponse.redirect(new URL(siteUrl(foodstuffOnly ? "/" : "/browse")))
-      );
+      return signOutOfConsole("/admin", profile ? "not_admin" : null);
     }
     if (!onAdminHost && profile?.role === "admin") {
       return withAuthCookies(
@@ -626,6 +680,17 @@ export async function middleware(request: NextRequest) {
     const hideIfUnauthorized = roleRoute.startsWith("/admin");
 
     if (!user) {
+      // On the admin host the device gate has already been passed (it runs
+      // before everything else there), so this is the owner's own browser,
+      // signed out — a bookmarked /admin or an expired session. Show the sign-in
+      // form rather than a 404 that reads as the console being broken.
+      if (hideIfUnauthorized && onAdminHost) {
+        const url = request.nextUrl.clone();
+        url.pathname = "/login";
+        url.search = "";
+        url.searchParams.set("redirect", pathname);
+        return withAuthCookies(NextResponse.redirect(url));
+      }
       if (hideIfUnauthorized) {
         const url = request.nextUrl.clone();
         url.pathname = "/not-found";
@@ -648,6 +713,10 @@ export async function middleware(request: NextRequest) {
 
     const allowedRoles = matchedRoleRoute[1];
     if (!profile || !allowedRoles.includes(profile.role)) {
+      // Past the gate, as above: the wrong account on the owner's own device.
+      if (hideIfUnauthorized && onAdminHost) {
+        return signOutOfConsole(pathname, profile ? "not_admin" : null);
+      }
       if (hideIfUnauthorized) {
         const url = request.nextUrl.clone();
         url.pathname = "/not-found";
@@ -663,6 +732,57 @@ export async function middleware(request: NextRequest) {
       }
 
       return withAuthCookies(NextResponse.redirect(new URL("/", request.url)));
+    }
+
+    // Door C, the phone. A console page needs the session upgraded to `aal2` by
+    // a code from Google Authenticator — signed in is not enough, which is the
+    // point of a second factor: a phished Google account or password stops
+    // here. The one console page reachable before the code is the step itself,
+    // which sets the app up on the first visit and asks for a code after that.
+    // getUser() above accepted this session's token, so its `aal` claim is
+    // trustworthy (see tokenClaims). /api/admin/* repeats this check for itself
+    // in requireAdmin(), because /api is reachable on every host.
+    //
+    // Before the phone, the clock: a session signed in more than 12 hours ago, or
+    // unused for an hour, is signed out here and asks for the form and the code
+    // again (consoleSessionVerdict, src/lib/mfa.ts) — the verify page included,
+    // so a stale sign-in cannot be topped up with a code alone.
+    if (hideIfUnauthorized && profile.role === "admin") {
+      const secret = process.env.ADMIN_GATE_SECRET;
+      const claims = await sessionClaims(supabase);
+      const verdict = await consoleSessionVerdict(claims, request.cookies.get(ADMIN_SEEN_COOKIE)?.value, secret);
+      if (!verdict.fresh) {
+        if (onAdminHost) return signOutOfConsole(pathname, "expired");
+        // Unreachable today (the hand-off above takes /admin off every other
+        // host), and kept closed if that ever changes.
+        const url = request.nextUrl.clone();
+        url.pathname = "/not-found";
+        return withAuthCookies(NextResponse.rewrite(url, { status: 404 }));
+      }
+
+      // This request counts as use. Set on whichever response leaves below.
+      const seen = await seenCookieValue(claims.sessionId, secret);
+      const markUsed = (response: NextResponse) => {
+        if (seen) response.cookies.set(ADMIN_SEEN_COOKIE, seen, ADMIN_SEEN_COOKIE_OPTIONS);
+        return response;
+      };
+
+      const verified = claims.aal === "aal2";
+      const onVerifyPage = effectivePathname === ADMIN_VERIFY_PATH;
+      if (!verified && !onVerifyPage) {
+        const url = request.nextUrl.clone();
+        url.pathname = ADMIN_VERIFY_PATH;
+        url.search = "";
+        url.searchParams.set("redirect", pathname + request.nextUrl.search);
+        return markUsed(withAuthCookies(NextResponse.redirect(url)));
+      }
+      if (verified && onVerifyPage) {
+        const target = safeAdminRedirect(request.nextUrl.searchParams.get("redirect"));
+        return markUsed(withAuthCookies(NextResponse.redirect(new URL(target, request.url))));
+      }
+      // Nothing after this block talks to Auth, so `supabaseResponse` — the
+      // response every console page leaves through — is final here.
+      markUsed(supabaseResponse);
     }
   }
 

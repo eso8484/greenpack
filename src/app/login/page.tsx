@@ -491,6 +491,30 @@ export default function LoginPage() {
           </p>
         </div>
 
+        {/* The admin console signed a non-admin account out of its host and
+            sent it here (src/middleware.ts) — say so, or the form just looks
+            like the console forgot who you are. */}
+        {callbackError === "not_admin" && stage !== "otp" && (
+          <div
+            role="alert"
+            className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-300"
+          >
+            That account isn&apos;t an admin account, so it has been signed out of the console. Sign in
+            with the admin account instead.
+          </div>
+        )}
+        {/* …or signed an admin out for time: 12 hours since signing in, or an
+            hour without use (src/lib/mfa.ts). */}
+        {callbackError === "expired" && stage !== "otp" && (
+          <div
+            role="status"
+            className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-300"
+          >
+            For your security, the console signs you out after an hour without use, or 12 hours after
+            you sign in. Sign in again, then enter your Google Authenticator code.
+          </div>
+        )}
+
         {/* Login Form */}
         <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl shadow-black/5 dark:shadow-black/20 border border-gray-100 dark:border-gray-700 p-8">
           {stage === "otp" ? (

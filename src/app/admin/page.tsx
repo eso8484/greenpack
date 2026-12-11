@@ -30,7 +30,7 @@ const STORE = [
   },
   {
     href: "/admin/assistant",
-    icon: "auto_awesome",
+    icon: "wand_stars",
     title: "Shopping assistant",
     description:
       "Turn “Help me choose” on or off, and see how many shoppers it helped, how many bought, and what they asked for that we don't stock.",

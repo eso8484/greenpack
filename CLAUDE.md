@@ -65,7 +65,8 @@ src/
 │   │   ├── couriers/page.tsx       # Courier applications queue
 │   │   ├── vendors/page.tsx        # Elite applications queue
 │   │   ├── outreach/page.tsx       # Image outreach — email the owners of shops missing images
-│   │   └── support/page.tsx        # Support agent console
+│   │   ├── support/page.tsx        # Support agent console
+│   │   └── verify/page.tsx         # Google Authenticator step — set up once, then a code per sign-in
 │   ├── courier/
 │   │   ├── layout.tsx              # Courier layout — Server Component (keeps `metadata`), renders CourierShell
 │   │   ├── register/page.tsx       # Courier application form — same path on all hosts
@@ -196,6 +197,7 @@ supabase/
 | `/admin/categories` | Client | ✅ admin | One visibility switch per category, audit-logged |
 | `/admin/items` | Client | ✅ admin | Items & prices — price each item per unit; the "Let customers change what's inside" switch |
 | `/admin/assistant` | Client | ✅ admin | Shopping assistant — on/off switch, model status, asked → added → bought, items asked for but not stocked |
+| `/admin/verify` | Client | ✅ admin (aal1) | Google Authenticator: QR set-up on the first sign-in, the 6-digit code on every sign-in after. The one console page open before the code |
 | `/foodstuff` | Client | — | **Closed in Foodstuff-only mode** (308 → `/packages`). Legacy market-run ordering; its tables were never migrated in prod |
 | `/foodstuff/order/[orderId]` | Client | — | Foodstuff order live tracking & paper receipt verification view |
 | `/terms` | Server | — | Terms of service |
@@ -284,7 +286,10 @@ are inline SVG (`components/packages/icons.tsx`).
 **Performance rules** (brief §9: under 3 s on a typical mobile connection):
 - `public/fonts/material-symbols-outlined.woff2` is a **25 KB subset** of the 4 MB icon font, not
   preloaded. **After adding any new Material Symbols icon name, run `python3 scripts/subset-icon-font.py`**
-  or the icon renders as its text name.
+  or the icon renders as its text name. The script keeps only names in **Google's current** icon list,
+  so a name Google has retired renders as text even after a re-run: `auto_awesome` (now `wand_stars`)
+  and `expand_more` (now `keyboard_arrow_down`) did exactly that until 2026-12-11 — the admin chooser
+  showed "AUTO_AWESOME" and the help widget's FAQ rows showed "expand_more".
 - Header/footer use `public/brand/gpd-mark-128.png` (7 KB), not the 312 KB `logo.png` (kept for emails/OG).
 - `SupportWidget` is loaded with `next/dynamic` (`ssr:false`).
 - There is **no root `loading.tsx`** on purpose: with one, the shell streams before `notFound()` runs and
@@ -298,7 +303,20 @@ on a fresh Supabase stack on top of 001–023. **Both are applied to production
 as `20261210034833` and `20261210034834`. **027 and 026 followed the same day**, in that order around
 the deploy of `20734a5`: 027 before the code (`20261210085115`), 026 once the code was live
 (`20261210085339`). As of that day every package size and every catalogue item was still
-**unpriced** in production — nothing can be bought until the owner sets prices.
+**unpriced** in production.
+
+**Estimated prices went in on 2026-12-11**, at the developer's request ("the client wants to
+inspect the website… just give an estimate, we will update it later"). They are *estimates*, not
+the owner's prices: Abuja retail per unit from November–December 2026 market reports (NAN's
+Dei-Dei/Kubwa/Dutse survey, Nairametrics, Supermart.ng and other online shop prices), and each
+package size = the sum of its contents rounded **up** to the next ₦1,000. No margin, box or labour
+cost is added. 28 items were priced (the 26 linked core items, plus Powdered milk and Chocolate or
+malt drink, which also got the unit "400 g refill" so customers can add them); the gift-box-only
+items, the Soup items and the hidden Soup package stay unpriced. Gift boxes were priced from
+assumed contents, because their lines have no quantities. Every change was written to
+`admin_audit_log` as `price.estimate` with `actor_id` NULL (no admin session was involved), and
+the write only touched rows whose price was still NULL. The same transaction switched
+`assistant_enabled` **on**; shoppers still see no assistant until `AI_MODEL` is configured.
 
 
 ### Orders are server-written (migration 026)
@@ -387,7 +405,11 @@ the launchers don't render and `/api/assistant/*` answer 404.
 Matching is `effectivePathname.startsWith(route)`, so every sub-path of a protected route inherits
 its check — `/admin/vendors` is covered by the `/admin` entry and needs no configuration of its
 own. An unauthorized visitor is **rewritten** to `/not-found` with a 404 rather than redirected;
-`hideIfUnauthorized` in `middleware.ts` applies that to anything under `/admin`, again by prefix.
+`hideIfUnauthorized` in `middleware.ts` applies that to anything under `/admin`, again by prefix —
+**except on the admin host past the device gate**, where a signed-out visitor is sent to
+`/login?redirect=<path>`, a non-admin account is signed out of that host first, and an admin who
+has not yet entered the Google Authenticator code is sent to `/admin/verify` (see **The admin
+console**).
 
 ### Multi-Host Setup (vendor center + courier hub + admin console)
 The customer site, the vendor center, the courier hub, and the admin console are **one deployment
@@ -614,12 +636,34 @@ That is the whole of the change: `ADMIN_HOST_ALLOWED_PREFIXES = ["/admin", "/log
 else redirects to `/admin`. There is no `/dashboard` equivalent, because there is no second page to
 land on.
 
-`/` is deliberately **not** in the allow-list. The console has **no front door**: `/` bounces to
-`/admin`, which 404s for anyone not signed in. Entry is by typing `/login` or `/admin`. That is
-existing behaviour rather than new code — `hideIfUnauthorized` in `middleware.ts` is keyed on
-`roleRoute.startsWith("/admin")`, so it is **path-based and host-agnostic** and the fourth host
-inherits it for free. A 404 rewrite tells a stranger nothing; a redirect to `/login` would confirm
-the route exists.
+`/` is deliberately **not** in the allow-list: it bounces to `/admin`. What a visitor gets there
+depends on the device gate (below), which runs before everything else on this host:
+
+| Browser | Every path, `/login` included | `/admin/*` |
+|---|---|---|
+| **Not enrolled** (no gate cookie) | 404 — a stranger learns nothing | 404 |
+| Enrolled, signed out | `/login` renders | → `/login?redirect=<path>` |
+| Enrolled, signed in, **not** an admin | → signed out of this host, `/login?redirect=…&error=not_admin` (the form says why) | same |
+| Enrolled, signed in as admin, **code not entered yet** (`aal1`) | `/login` → `/admin` → `/admin/verify` | → `/admin/verify?redirect=<path>` |
+| Enrolled, admin **through Google Authenticator** (`aal2`) | `/login` → `/admin` | the console |
+| Enrolled, admin, signed in **over 12 h ago** or **unused for 1 h** | signed out (here and at the Auth server), `/login?redirect=…&error=expired` | same |
+| Any of the above, opening the **door link** | its session is ended; always the form | — |
+
+The middle two rows changed on 2026-12-10, after the owner reported the console "not responding".
+Both used to be the 404, which on an enrolled device only ever made the console look broken: a
+bookmarked `/admin` with an expired session 404'd, and the wrong account was **stuck** — `/login`
+bounced it to the storefront and every other path 404'd, with no sign-out anywhere, so the only way
+to switch accounts was clearing cookies by hand. (The owner's personal Gmail is a legacy **vendor**
+account; the admin is a different Gmail. Google's account chooser makes that an easy slip.) The
+sign-out expires the `sb-*-auth-token` cookies directly (`signOutOfConsole` in `middleware.ts`)
+rather than calling `auth.signOut()`, which keeps them when its network call fails — and a kept
+cookie would loop. Cookies are host-only, so the same account's storefront session is untouched.
+Saying "not an admin" is safe **only because the gate already passed**: a device holding the key is
+the owner's. Off the admin host, `hideIfUnauthorized` still answers 404.
+
+`src/app/not-found.tsx` points its two buttons at `siteUrl()` on this host. Relative, they went to
+`/packages` and `/`, which this host sends straight back to the 404 — buttons that looked dead,
+which is most of what "not responding" was.
 
 You sign in on the console through the ordinary **customer lane**. There is no `mode=admin`, for
 the same reason there is no `mode=courier`: an admin's account *is* their customer account, and
@@ -632,7 +676,9 @@ door, so bouncing off it would leave signing out as the only way back. The conso
 signed-in admin straight through: the customer host redirects to
 `adminUrl("/login?redirect=/admin")`, and on arrival the bounce finds a signed-in admin and
 forwards to `/admin`, where the cookie is already valid. Adding the exemption later would silently
-reintroduce a redundant "sign in again" step.
+reintroduce a redundant "sign in again" step. A signed-in **non-admin** hitting the bounce here is
+signed out of the host and shown the form with `error=not_admin` (the table above) — not sent to
+the storefront, which is what stranded the wrong account before.
 
 That cross-host redirect is rule 6's shape with one addition — it is **gated on none of the three
 closed hosts**, so it cannot fire anywhere but the customer host:
@@ -687,23 +733,89 @@ publishes official Next.js middleware guides for verifying its injected JWT, so 
 gets a private network the app-side half is a drop-in; the infrastructure is the blocker, not the
 code.)
 
-Two doors, independent of each other:
+Three doors, independent of each other (the third was added on 2026-12-10, at the owner's request
+for "Google Authenticator on the admin page"):
 
 | Door | Proves | Bound to | Survives an IP change |
 |---|---|---|---|
 | **A** the door key | this browser was granted access | a long-lived cookie | **yes — that is the point** |
 | **B** the identity | this session is an `admin` | the Supabase session cookie | yes |
+| **C** the phone | that session was confirmed with a Google Authenticator code (`aal2`) | the same session | yes |
 
-Door B already exists and is untouched (`hideIfUnauthorized` + `ROLE_REQUIRED["/admin"]`). Door A
-is the new mechanism, and it is small: `ADMIN_GATE_COOKIE = "gp_admin_gate"`, an
+Door B is `ROLE_REQUIRED["/admin"]` — on this host it sends anyone who isn't a signed-in admin to
+the sign-in form (the table above), elsewhere `hideIfUnauthorized`'s 404. Door A is small: `ADMIN_GATE_COOKIE = "gp_admin_gate"`, an
 `httpOnly`/`secure`/`sameSite: "lax"` cookie on `path: "/"` with a 400-day `maxAge` (the browser
 ceiling). Its value is an **HMAC of a fixed string keyed on the secret**, never the secret itself —
 so a leaked cookie grants access without disclosing the URL that mints it.
 
 Enrolment is one secret URL, visited **once per browser**:
-`https://admin.greenpackdelight.com/gate/<secret>`. It sets the cookie and forwards to `/admin`.
-There is nothing to redo when a network changes, because the network was never consulted. Rotating
-`ADMIN_GATE_SECRET` invalidates every enrolled device at once — that is the revocation story.
+`https://admin.greenpackdelight.com/gate/<secret>`. It sets the cookie, **ends whatever console
+session the browser held** (at the Auth server too), and forwards to `/login?redirect=/admin` — so
+enrolling always shows the form. The link proves the device, never the person: on 2026-12-11 the
+owner opened it in a profile signed in to the console months earlier and walked straight in. There
+is nothing to redo when a network changes, because the network was
+never consulted. Rotating `ADMIN_GATE_SECRET` invalidates every enrolled device at once — that is
+the revocation story.
+
+**In Vercel it is a Secret-type variable, which is write-only**: after saving, nobody — the owner
+included — can read the value back, and `vercel env pull` cannot either. So the full door link has
+to be kept (a password manager) at the moment the value is set. If it is lost, recovery *is*
+revocation: save a new value, redeploy (an env change only reaches new deployments), and visit the
+new link once per browser. On 2026-12-10 the owner had no copy of the October value; a fresh one
+can be made with `openssl rand -hex 32` (hex, because it travels in a URL path).
+
+**Door C — Google Authenticator (Supabase Auth MFA, TOTP).** Supabase does the cryptography: the
+admin account carries a TOTP factor, and a code from it upgrades the session from `aal1` (signed
+in) to `aal2`. The level is the `aal` claim of the access token; `tokenAal()`/`sessionAal()` in
+`src/lib/mfa.ts` read it, which is safe only because `getUser()` has just accepted that same token
+on the same client (decoding is not verifying — call them after `getUser()`, never instead of it).
+Three places enforce it:
+
+- **Middleware**, at the end of the role check: an admin on any `/admin/*` page who is not `aal2`
+  goes to `/admin/verify?redirect=<path + query>`; on `/admin/verify` an `aal2` admin is forwarded
+  to `safeAdminRedirect(redirect)` (a console path or `/admin` — never another host, never the
+  verify page itself).
+- **`requireAdmin()`** (`src/lib/admin-auth.ts`), which every `/api/admin/*` and
+  `/api/support/agent/tickets*` route now imports — the eight routes that carried private copies of
+  the check were switched to it, because a copy is where a new rule gets missed. Below `aal2` it
+  answers **403 `{ mfaRequired: true }`**, on every host: `/api` is not behind the device gate.
+- **`/admin/verify`** itself (`src/app/admin/verify/page.tsx`): with no verified factor it enrols
+  one (QR code, a typed setup key, and on phones an `otpauth://` link), clearing any half-finished
+  unverified factors first; with one, it asks for the code. `challengeAndVerify` writes the `aal2`
+  session cookie and the page does a **full navigation** so middleware sees it. AdminShell hides its
+  nav on this page (every tab would only bounce back) but keeps Logout.
+
+**A console session does not last for ever.** Supabase sessions never expire on this plan (no
+time-boxed or inactivity limit), so a browser that once reached the console used to stay in. Now a
+session is accepted on the console only if it **signed in under 12 hours ago** and was **used in the
+last hour** (`ADMIN_SESSION_MAX_AGE_S` / `ADMIN_SESSION_IDLE_S` and `consoleSessionVerdict()` in
+`src/lib/mfa.ts`); otherwise middleware ends it — `auth.signOut({ scope: "local" })`, bounded to 3 s,
+then the cookies are expired regardless — and shows the form with `error=expired`, and
+`requireAdmin()` answers **401 `{ sessionExpired: true }`**. The sign-in time is the oldest `amr`
+timestamp in the access token (Supabase carries them unchanged through refreshes; a token without
+them fails closed). "Used" is the newest of the `amr` timestamps and the **`gp_admin_seen`** cookie,
+which every console page and every successful `requireAdmin()` call re-sets: `<unix s>.<HMAC>` keyed
+on `ADMIN_GATE_SECRET` and bound to the `session_id`, so it can't be edited forward or moved to
+another sign-in, with a one-hour `maxAge`. The verify page is checked too, so a stale sign-in can't be
+topped up with a code alone. Within those limits the code is asked once per sign-in. Tested on a
+local stack (33 checks) by moving `auth.mfa_amr_claims` back in time and refreshing the token.
+Prerequisites and recovery:
+
+- **TOTP must be enabled on the Supabase project** (Authentication → Multi-Factor). It is on by
+  default for hosted projects; the **CLI's local `config.toml` ships it off** —
+  `[auth.mfa.totp] enroll_enabled/verify_enabled = true` for a local stack. Off, the page says so
+  (`mfa_totp_enroll_not_enabled`) instead of failing silently.
+- **Lost phone**: remove the factor and the next sign-in sets up a new one —
+  `delete from auth.mfa_factors where user_id = (select id from auth.users where email = '<admin email>');`
+  in the SQL editor (or delete it from the user in the Auth dashboard). The setup key shown during
+  set-up restores the codes on a new phone without this, which is why the page says to keep it.
+- **Not covered yet** (deliberately, as a follow-up): admin powers that bypass the console. RLS
+  policies that grant admins extra reads/writes check `profiles.role = 'admin'` inline (003, 004,
+  005, 009, 016, 018, 023) and the shared routes that also admit an admin (`/api/orders/[orderId]`,
+  `/api/deliveries*`, `/api/courier/payout`, `/api/seller/*`, `/api/shops/[shopId]`) check the role
+  only — so an `aal1` admin session still has those powers outside the console. Closing it means an
+  `aal2` condition in each of those policies (a migration) and in those routes; an admin on another
+  host could then no longer use them at all, because the verify step exists only on the console.
 
 Four properties are load-bearing rather than incidental:
 
@@ -744,14 +856,15 @@ domains). Locally set them to `http://vendor.localhost:3000`, `http://courier.lo
 `next.config.ts` (a missing entry there shows up as unstyled headings or half-loaded pages in dev,
 because Next.js blocks the cross-origin dev CSS/HMR requests).
 
-**Supabase Redirect URLs — all eight, and they are not interchangeable:**
+**Supabase Redirect URLs — all nine, and they are not interchangeable:**
 
 ```
 http://localhost:3000/**                 ← customer lane, local
 http://vendor.localhost:3000/**          ← vendor lane, local
 http://courier.localhost:3000/**         ← courier hub, local
 http://admin.localhost:3000/**           ← admin console, local
-https://greenpackdelight.com/**          ← customer lane, production
+https://greenpackdelight.com/**          ← customer lane, production (the apex — it 307s to www)
+https://www.greenpackdelight.com/**      ← customer lane, production — where the store actually runs
 https://vendor.greenpackdelight.com/**   ← vendor lane, production
 https://courier.greenpackdelight.com/**  ← courier hub, production
 https://admin.greenpackdelight.com/**    ← admin console, production
@@ -766,6 +879,13 @@ GoTrue silently discards it and substitutes the project's **Site URL**, so a Goo
 on the vendor host comes back to production instead of to the dev server. Nothing errors, no code
 is wrong, and it looks like an OAuth bug in the app. Leave Site URL pointed at production — it is
 the fallback for everything unlisted, and pointing it at localhost would break real sign-ins.
+
+**The `www` entry was missing in production on 2026-12-10** (checked by reading
+`auth.flow_state.referrer` after an `/auth/v1/authorize` call: a `www` callback came back as the
+bare Site URL, while the admin host's was kept). The apex 307s to `www`, so every storefront Google
+sign-in was affected. It still signs people in, because the browser client exchanges the `?code=` on
+the homepage, but `next` and the callback route's lane handling are skipped. The fix is that one
+dashboard entry; no code is involved.
 
 ### Vendor Accounts (split identity)
 One email, **two accounts**. A person who shops and sells with `user@example.com` has a customer
@@ -1284,7 +1404,8 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `src/middleware.ts` | Auth + role-based route protection + the closed vendor, courier, and admin hosts + the admin gate |
 | `src/components/layout/AppChrome.tsx` | Suppresses storefront Header/Footer on the closed hosts and standalone routes |
 | `src/components/courier/CourierShell.tsx` | The courier hub's own top bar + Logout (its layout must stay a Server Component to export `metadata`) |
-| `src/components/admin/AdminShell.tsx` | The admin console's own top bar, its five-page nav, and a sign-out — which no `/admin/*` page had before, because the storefront Header used to supply it. Its layout is split the same way `courier/layout.tsx` is, and for the same reason |
+| `src/components/admin/AdminShell.tsx` | The admin console's own top bar, its five-page nav, and a sign-out — which no `/admin/*` page had before, because the storefront Header used to supply it. Its layout is split the same way `courier/layout.tsx` is, and for the same reason. The nav is hidden on `/admin/verify` |
+| `src/lib/mfa.ts` | Door C helpers — `ADMIN_VERIFY_PATH`, `tokenAal()` / `sessionAal()` (read the session's `aal`, only after `getUser()`), `safeAdminRedirect()` |
 | `src/app/globals.css` | Global styles, dark mode body, scrollbar |
 | `tailwind.config.ts` | Theme colors, dark mode config, animations |
 | `supabase/migrations/001_initial_schema.sql` | Core DB schema |

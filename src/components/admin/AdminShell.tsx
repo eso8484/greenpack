@@ -4,6 +4,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/hooks/useAuth";
+import { ADMIN_VERIFY_PATH } from "@/lib/mfa";
 
 /**
  * The admin console's chrome.
@@ -42,6 +43,10 @@ import { useAuth } from "@/hooks/useAuth";
  *
  * The file split (this + `src/app/admin/layout.tsx`) is forced: a `"use client"`
  * module cannot export `metadata`, and this one needs `usePathname()`.
+ *
+ * The nav is left off `/admin/verify` (Google Authenticator): every tab would
+ * only bounce back to it until the code is entered. Logout stays — it is how
+ * the wrong account gets out.
  */
 // The single-seller store's screens come first. The vendor tools — Elite
 // applications, image outreach, the market-run queue — only matter while the
@@ -81,6 +86,7 @@ export default function AdminShell({
 }) {
   const pathname = usePathname() ?? "";
   const NAV = foodstuffOnly ? STORE_NAV : [...STORE_NAV, ...MARKETPLACE_NAV];
+  const verifying = pathname === ADMIN_VERIFY_PATH;
   const router = useRouter();
   const { signOut } = useAuth();
 
@@ -135,21 +141,23 @@ export default function AdminShell({
         {/* The five pages, in one row. Scrolls rather than wraps on a narrow
             screen: a wrapped nav would push the page content down by a whole
             line on the device an admin is most likely to check a queue from. */}
-        <nav className="flex items-center gap-1 px-4 lg:px-8 overflow-x-auto">
-          {NAV.map(({ href, label }) => (
-            <Link
-              key={href}
-              href={href}
-              className={`whitespace-nowrap text-sm font-medium px-3 py-2.5 -mb-px border-b-2 transition-colors ${
-                isActive(pathname, href)
-                  ? "border-green-500 text-green-600 dark:text-green-400"
-                  : "border-transparent text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
-              }`}
-            >
-              {label}
-            </Link>
-          ))}
-        </nav>
+        {!verifying && (
+          <nav className="flex items-center gap-1 px-4 lg:px-8 overflow-x-auto">
+            {NAV.map(({ href, label }) => (
+              <Link
+                key={href}
+                href={href}
+                className={`whitespace-nowrap text-sm font-medium px-3 py-2.5 -mb-px border-b-2 transition-colors ${
+                  isActive(pathname, href)
+                    ? "border-green-500 text-green-600 dark:text-green-400"
+                    : "border-transparent text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white"
+                }`}
+              >
+                {label}
+              </Link>
+            ))}
+          </nav>
+        )}
       </header>
 
       {/* Each page carries its own max-width and padding, so the shell adds

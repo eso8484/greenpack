@@ -6,6 +6,7 @@ import { rateLimit, tooManyRequests } from "@/lib/rate-limit";
 import { sendTransactionalEmail, transactionalEmailConfigured, emailContactHtml, emailContactText } from "@/lib/email";
 import { EMAIL_LOGO_URL } from "@/lib/constants";
 import { vendorUrl } from "@/lib/hosts";
+import { requireAdmin } from "@/lib/admin-auth";
 
 // Vendor image outreach — the admin-facing half of the listing rule.
 //
@@ -20,25 +21,6 @@ import { vendorUrl } from "@/lib/hosts";
 //        mails real vendors and records it in shop_image_outreach.
 
 // Duplicated per admin route file by convention (see src/app/api/admin/vendors).
-async function requireAdmin() {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-
-  if (!user) {
-    return { ok: false as const,
-      response: NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 }) };
-  }
-
-  const { data: profile } = await supabase
-    .from("profiles").select("role").eq("id", user.id).single();
-
-  if (!profile || profile.role !== "admin") {
-    return { ok: false as const,
-      response: NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 }) };
-  }
-
-  return { ok: true as const, userId: user.id };
-}
 
 // ---------------------------------------------------------------------------
 // Which pieces are missing — for the email copy only

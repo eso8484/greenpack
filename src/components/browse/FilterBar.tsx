@@ -89,7 +89,7 @@ export default function FilterBar({ totalResults }: FilterBarProps) {
             aria-hidden="true"
             className="material-symbols-outlined ml-auto text-[18px] text-gray-400 transition-transform group-open:rotate-180"
           >
-            expand_more
+            keyboard_arrow_down
           </span>
         </summary>
 

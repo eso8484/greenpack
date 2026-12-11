@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { requireAdmin } from "@/lib/admin-auth";
 import {
   lookupUserEmailById,
   notifyCustomerAgentReply,
@@ -11,29 +11,6 @@ const CreateAgentMessageSchema = z.object({
   message: z.string().min(1).max(4000),
   sender_type: z.enum(["agent", "system"]).default("agent"),
 });
-
-async function requireAdmin() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    return { ok: false as const, response: NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 }) };
-  }
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", user.id)
-    .single();
-
-  if (!profile || profile.role !== "admin") {
-    return { ok: false as const, response: NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 }) };
-  }
-
-  return { ok: true as const, userId: user.id };
-}
 
 export async function GET(
   _request: Request,

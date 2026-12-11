@@ -1150,7 +1150,7 @@ function HelpSpace({
             >
               <span className="text-sm font-medium text-gray-800 dark:text-gray-200">{f.question}</span>
               <span className={cn("material-symbols-outlined text-gray-400 transition-transform", openId === f.id && "rotate-180")}>
-                expand_more
+                keyboard_arrow_down
               </span>
             </button>
             {openId === f.id && (

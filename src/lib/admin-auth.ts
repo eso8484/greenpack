@@ -1,15 +1,29 @@
 /**
  * Admin route helpers — server-only.
  *
- * `requireAdmin()` is the same check every admin route already performs
- * (session + `profiles.role = 'admin'`), in one place for the new catalogue,
- * order and category routes. Admin pages are additionally behind the admin
- * host's gate and `hideIfUnauthorized` in middleware; an API route must still
- * check for itself, because /api is reachable on every host.
+ * `requireAdmin()` is the one check every admin API route performs: a session,
+ * `profiles.role = 'admin'`, a session within the console's time limits (signed
+ * in under 12 hours ago, used within the hour — 401 `sessionExpired` otherwise),
+ * and that session verified with Google Authenticator (`aal2`, src/lib/mfa.ts).
+ * Admin pages are additionally behind the admin host's gate and the same checks
+ * in middleware; an API route must still check for itself, because /api is
+ * reachable on every host — an admin signed in on the storefront with only a
+ * password or Google is `aal1` there, and gets 403 here.
+ *
+ * Every /api/admin/* and /api/support/agent/tickets* route imports this one —
+ * they used to carry their own copies, which is how a new rule gets missed.
  */
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import {
+  ADMIN_SEEN_COOKIE,
+  ADMIN_SEEN_COOKIE_OPTIONS,
+  consoleSessionVerdict,
+  seenCookieValue,
+  sessionClaims,
+} from "@/lib/mfa";
 
 export type AdminCheck =
   | { ok: true; userId: string }
@@ -32,6 +46,46 @@ export async function requireAdmin(): Promise<AdminCheck> {
       ok: false,
       response: NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 }),
     };
+  }
+  const claims = await sessionClaims(supabase);
+  const secret = process.env.ADMIN_GATE_SECRET;
+  const jar = await cookies();
+  const verdict = await consoleSessionVerdict(claims, jar.get(ADMIN_SEEN_COOKIE)?.value, secret);
+  if (!verdict.fresh) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          success: false,
+          error: "Your console session has ended. Reload the page and sign in again.",
+          sessionExpired: true,
+        },
+        { status: 401 }
+      ),
+    };
+  }
+  if (claims.aal !== "aal2") {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          success: false,
+          error: "Enter the code from Google Authenticator first.",
+          mfaRequired: true,
+        },
+        { status: 403 }
+      ),
+    };
+  }
+  // A saved change counts as use, so working on one page for a while does not
+  // run the console out under the admin.
+  const seen = await seenCookieValue(claims.sessionId, secret);
+  if (seen) {
+    try {
+      jar.set(ADMIN_SEEN_COOKIE, seen, ADMIN_SEEN_COOKIE_OPTIONS);
+    } catch {
+      // Only route handlers may set cookies; every caller today is one.
+    }
   }
   return { ok: true, userId: user.id };
 }
