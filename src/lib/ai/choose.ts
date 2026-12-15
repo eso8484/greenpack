@@ -66,7 +66,8 @@ How to choose:
 - If they cannot eat something, dislike it, or want more of it, add "changes": only codes marked "changeable" in PACKAGES (units = the total they want, 0 to take it out), or codes in ITEMS THAT CAN BE ADDED (units = how many of that item's unit). At most 6 changes. If no changes are available, make none.
 - If who it is for or how many people is missing, still give your best recommendation and ask ONE short follow-up question.
 
-Write "reply" in 1–3 short, warm sentences. If the shopper writes in Nigerian Pidgin, you may reply in simple Pidgin.`;
+Write "reply" in 1–3 short, warm sentences. If the shopper writes in Nigerian Pidgin, you may reply in simple Pidgin.
+Codes are for "changes" and "size" only: in "reply", "reasons" and "followUp" use the names the shopper sees, never a code like i12 or [family].`;
 
 function contextBlock(cat: AssistantCatalogue): string {
   return `PACKAGES:\n${cat.packagesText}\n\nITEMS THAT CAN BE ADDED:\n${

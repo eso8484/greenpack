@@ -27,7 +27,7 @@ export default async function PackagesPage() {
     <>
       <PackagesHeaderBand
         assistant={
-          assistantOn && packages.length > 0 ? <AssistantLauncher variant="band" occasions={occasionNames} /> : null
+          assistantOn && packages.length > 0 ? <AssistantLauncher occasions={occasionNames} /> : null
         }
       />
       <CoreRow packages={core} />

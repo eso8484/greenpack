@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { CardPackage } from "@/lib/package-utils";
 import PackageCard from "./PackageCard";
 import { PackageLineupArt } from "./PackageArt";
-import { IconBox, IconCheckBadge, IconLock, IconTruck } from "./icons";
+import { IconArrowRight, IconBox, IconCheckBadge, IconLock, IconSparkle, IconTruck } from "./icons";
 import { btnGhostOnDark, btnOnDark, eyebrow, eyebrowOnDark } from "./styles";
 
 const TAGLINE =
@@ -29,9 +29,10 @@ function GoldLine() {
 
 /**
  * The homepage's package hero: the headline, the promise, and the lineup.
- * `assistant` is the "Help me choose" button, passed in only when it is on.
+ * Shown while the shopping assistant is off; while it is on, the homepage
+ * leads with `AssistantHomeHero` instead.
  */
-export function HomeHero({ assistant }: { assistant?: ReactNode } = {}) {
+export function HomeHero() {
   return (
     <section className="relative overflow-hidden bg-forest text-ivory">
       <ForestGlow />
@@ -53,11 +54,70 @@ export function HomeHero({ assistant }: { assistant?: ReactNode } = {}) {
             <Link href="#occasions" className={btnGhostOnDark}>
               Gifts for occasions
             </Link>
-            {assistant}
           </div>
         </div>
         <div className="animate-rise [animation-delay:120ms]">
           <PackageLineupArt className="mx-auto w-full max-w-[34rem]" />
+        </div>
+      </div>
+      <GoldLine />
+    </section>
+  );
+}
+
+/**
+ * The homepage hero while the shopping assistant is on. The assistant is the
+ * store's core feature, so it is the first thing a visitor sees: the headline
+ * says so, and `assistant` — the ask box (`HeroAssistant`) — sits where the
+ * buttons were. Browsing is one link away. On wider screens the lineup art
+ * carries a short example conversation (decoration; hidden from screen readers).
+ */
+export function AssistantHomeHero({ assistant }: { assistant: ReactNode }) {
+  const browse =
+    "inline-flex min-h-[44px] items-center gap-1.5 font-semibold text-ivory underline-offset-4 transition-colors hover:text-gold-200 hover:underline";
+  return (
+    <section className="relative overflow-hidden bg-forest text-ivory">
+      <ForestGlow />
+      <div className="relative mx-auto grid max-w-6xl grid-cols-1 items-center gap-8 px-4 pb-8 pt-7 md:grid-cols-[1.08fr_1fr] md:gap-10 md:px-6 md:pb-16 md:pt-14">
+        <div className="animate-rise">
+          <p className="inline-flex items-center gap-2 rounded-full bg-white/[0.07] py-1 pl-1 pr-3.5 text-xs font-semibold text-ivory ring-1 ring-gold/45">
+            <span className="rounded-full bg-gold px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-forest-950">
+              New
+            </span>
+            <IconSparkle className="h-3.5 w-3.5 text-gold" />
+            AI shopping assistant
+          </p>
+          <h1 className="mt-4 font-display text-[2.5rem] leading-[1.04] tracking-tight sm:text-5xl md:text-[3.7rem]">
+            Your month of food,
+            <br />
+            <span className="italic text-gold-200">planned by AI.</span>
+          </h1>
+          <p className="mt-4 max-w-lg text-[15px] leading-relaxed text-ivory/80 text-pretty md:text-lg">
+            Monthly foodstuff packages, delivered across Abuja. Tell our AI who you&apos;re feeding, or snap
+            your market list, and get your box, priced, in seconds.
+          </p>
+          <div className="mt-6">{assistant}</div>
+          <p className="mt-3 flex flex-wrap items-center gap-x-5 text-sm text-ivory/70">
+            <span>Rather browse?</span>
+            <Link href="#packages" className={browse}>
+              See all packages <IconArrowRight className="h-4 w-4" />
+            </Link>
+            <Link href="#occasions" className={browse}>
+              Gifts for occasions <IconArrowRight className="h-4 w-4" />
+            </Link>
+          </p>
+        </div>
+        <div aria-hidden className="relative hidden animate-rise [animation-delay:120ms] md:block">
+          <PackageLineupArt className="mx-auto w-full max-w-[34rem]" />
+          <div className="absolute right-0 top-0 max-w-[15rem] rounded-2xl rounded-br-sm bg-ivory px-4 py-2.5 text-sm leading-snug text-forest shadow-lift animate-rise [animation-delay:500ms]">
+            We&apos;re five at home. No beans, please.
+          </div>
+          <div className="absolute -bottom-2 left-0 flex max-w-[18rem] items-start gap-2.5 rounded-2xl rounded-tl-sm bg-forest-900 px-3.5 py-3 text-sm leading-snug text-ivory shadow-lift ring-1 ring-gold/40 animate-rise [animation-delay:1100ms]">
+            <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-gold text-forest-950">
+              <IconSparkle className="h-3.5 w-3.5" />
+            </span>
+            <span>The Family Package fits five for a month. I&apos;ve taken the beans out. Add it to your cart?</span>
+          </div>
         </div>
       </div>
       <GoldLine />

@@ -65,13 +65,21 @@ export async function assistantGate(request: Request, task: AiTask): Promise<Gat
   return { ok: true, config: state.config, userId, clientKey };
 }
 
-/** Strip links, e-mail addresses and stray markup from model text shown to shoppers. */
+/**
+ * Strip links, e-mail addresses, stray markup and our internal item codes from
+ * model text shown to shoppers. The catalogue reaches the model as codes
+ * ("i2", see catalogue-context.ts), and a model sometimes echoes one back —
+ * "I'll remove the beans (i2: 0 units)" was a live reply on 2026-12-14.
+ */
 export function cleanModelText(text: string, max: number): string {
   return text
     .replace(/https?:\/\/\S+/gi, "")
     .replace(/\b\S+@\S+\.\S+\b/g, "")
+    .replace(/\s*\([^()]*\bi\d{1,3}\b[^()]*\)/gi, "")
+    .replace(/\bi\d{1,3}\b:?/gi, "")
     .replace(/[<>`*_#]/g, "")
     .replace(/\s+/g, " ")
+    .replace(/\s+([.,!?;:])/g, "$1")
     .trim()
     .slice(0, max);
 }

@@ -164,7 +164,7 @@ supabase/
 
 | Route | Type | Auth | Description |
 |-------|------|------|-------------|
-| `/` | Server | — | **Foodstuff-only mode:** package hero, core row, Occasional row, trust strip — nothing else. **Marketplace mode:** homepage — hero, then shops (trending, featured, discovery). **No category grid in the body**: the only category affordance is a collapsed `absolute` **top-left** rail (`CategoryRail`), whose subcategory panels expand rightward on hover. It sits over the hero and scrolls away with it — it must never hang over a section below |
+| `/` | Server | — | **Foodstuff-only mode:** hero, core row, Occasional row, trust strip — nothing else. The hero is the **AI shopping assistant's** while it is on (`AssistantHomeHero`), the package hero when it is off. **Marketplace mode:** homepage — hero, then shops (trending, featured, discovery). **No category grid in the body**: the only category affordance is a collapsed `absolute` **top-left** rail (`CategoryRail`), whose subcategory panels expand rightward on hover. It sits over the hero and scrolls away with it — it must never hang over a section below |
 | `/browse` | Server | — | Browse shops — supports `?category=X&q=Y&sort=Z&verified=true` |
 | `/shop/[shopId]` | Server | — | Shop detail — video, services, products, reviews, contact info |
 | `/search` | Server | — | Search results page |
@@ -227,7 +227,7 @@ reads it once and passes it through `AppChrome` → `StorefrontModeProvider`; cl
 |---|---|
 | `src/middleware.ts` (before the Supabase client is created) | `/browse`, `/shop/*`, `/sell`, `/vendor/*`, `/seller/*`, `/foodstuff` → **308** to `/packages` with `Cache-Control: no-store` (so the permanent redirect stays reversible for returning visitors) and `X-Robots-Tag: noindex`. `/foodstuff/order/*` stays open (past orders). `/login?mode=vendor` and `/signup?role=vendor` → 307 with the param stripped. The vendor host redirects everything to `siteUrl("/packages")` (its `/api` answers 403). `/api/seller/*`, `/api/vendor/*` and non-GET `/api/shops|products|services*` → 403 JSON. Courier and admin hosts: untouched |
 | Auth routes | `email-otp/start`, `email-otp/complete`, `reset/request`, `verify/send-email` (role=vendor) refuse the vendor lane with `VENDOR_PORTAL_CLOSED_MESSAGE`; the OAuth callback sends a vendor lane to `/login?error=vendor_closed` |
-| Homepage / header / footer / help | Package hero + core row + Occasional row + trust strip only; nav is Home, Packages, Help, Cart, Account; no vendor links; package FAQs (`src/lib/data/faqs.ts`; the marketplace set is kept in `faqs-marketplace.ts`) |
+| Homepage / header / footer / help | Hero (AI-first while the assistant is on) + core row + Occasional row + trust strip only; nav is Home, Packages, Help, Cart, Account; no vendor links; package FAQs (`src/lib/data/faqs.ts`; the marketplace set is kept in `faqs-marketplace.ts`) |
 | Search | `/api/search/suggest`, `/api/search`, `/search` return **packages only** (`src/lib/package-search.ts`, matched on name, occasion and every item inside) |
 
 The marketplace code is kept and lazy-loaded (`next/dynamic`) where it shares a route
@@ -319,7 +319,7 @@ items, the Soup items and the hidden Soup package stay unpriced. Gift boxes were
 assumed contents, because their lines have no quantities. Every change was written to
 `admin_audit_log` as `price.estimate` with `actor_id` NULL (no admin session was involved), and
 the write only touched rows whose price was still NULL. The same transaction switched
-`assistant_enabled` **on**; shoppers still see no assistant until `AI_MODEL` is configured.
+`assistant_enabled` **on**. The assistant went **live on 2026-12-14** (see **Shopping assistant**).
 
 **Then every box was itemised (migration 028, same day).** The owner's ask: "people will not just
 accept the total price you present … show them the price of every item … if they add 2, the total
@@ -389,6 +389,26 @@ list → the package that covers most of it, topped up), gift-note writer. Owner
 switch is on AND a model is configured** (`assistantState()` in `src/lib/ai/config.ts`) — otherwise
 the launchers don't render and `/api/assistant/*` answer 404.
 
+**Live in production since 2026-12-14.** `AI_MODEL=greenpack-shop` is a combo on the owner's
+self-hosted **OmniRoute** gateway (a VPS; Caddy exposes only `/v1/chat/completions` and `/v1/models`),
+named in `AI_BASE_URL`. The combo is *Priority*: `nvidia/nemotron-3.5-super-vl:free` →
+`openrouter/free` → `google/gemma-4-26b-a4b-it:free`, all OpenRouter free models reached with an API
+key. **Never add the gateway's personal-subscription providers to it** (their terms cover the account
+holder's own use, not shoppers). OmniRoute only sends a `json_schema` request to combo members flagged
+for structured output. Free models are slow (5–15 s) and OpenRouter caps free requests per day; past
+the cap the rule-based answers step in.
+
+**The AI is the homepage's hero** (the owner's call, 2026-12-14: the assistant is the platform's core
+feature and was too easy to miss as the hero's third button). `AssistantHomeHero`
+(`StorefrontSections.tsx`) says so in the headline, and its ask box, `HeroAssistant`, takes the
+shopper's own words, a photo of a market list ("Snap your list"), or a tap on an example (Pidgin
+included). Each opens `HelpMeChoose` already working: `initialPrompt` asks the choose route
+with `who`/`people` "not said", `initialPhoto` reads the photo, and the dialog shows the exchange as a
+conversation with a *thinking* step, because a free model's 10 seconds behind a bare spinner reads as
+broken. An empty ask opens the guided questions. The dialog's code still loads only on first use
+(prefetched when the pointer or focus reaches the box). `/packages` keeps the smaller
+"Not sure which box?" band (`AssistantLauncher`).
+
 - **Provider-neutral layer** `src/lib/ai/`: `config.ts` (env), `model.ts` (the only place a model is
   built: OpenAI-compatible/OpenRouter via `@ai-sdk/openai-compatible`, or the Vercel AI Gateway),
   `run.ts` (`generateText` + `Output.object`, `reasoning: "low"`, token budgets sized for reasoning
@@ -411,7 +431,7 @@ the launchers don't render and `/api/assistant/*` answer 404.
   without beans, 9 people, birthday, prompt injection, Pidgin, market list with local names) against a
   live server. Run it before changing the model or a prompt. 2026-12-10 baseline: 9/9 on the free
   `nvidia/nemotron-3.5-super-vl:free` (median 10 s; free models are slow and rate-limited — production
-  needs a paid model).
+  needs a paid model). 2026-12-14, live through the `greenpack-shop` combo: 9/9, median 9.5 s.
 
 ### Middleware & Auth
 `src/middleware.ts` handles all route protection using Supabase SSR:
@@ -1449,7 +1469,7 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `src/lib/customisation.ts` / `src/lib/units.ts` | The one customisation pricing rule (swap pricing) / unit formatting and parsing — both client-safe |
 | `src/lib/catalogue.ts` / `src/lib/store-settings.ts` | Item catalogue reads (dual path) / the owner's switches (fail closed, 30 s cache) |
 | `src/lib/ai/` | The assistant: config, model, run, gate, ledger, catalogue context, choose, list, gift-note, pick |
-| `src/components/assistant/` | AssistantLauncher (lazy), HelpMeChoose dialog (portalled), PickCard, GiftNoteHelper |
+| `src/components/assistant/` | HeroAssistant (the homepage's ask box), AssistantLauncher (/packages), HelpMeChoose dialog (lazy, portalled), PickCard, GiftNoteHelper |
 | `scripts/generate-package-seed.mjs` / `scripts/assistant-evals.mjs` | SQL seed for 027 from the TS data / the assistant's scenario evals |
 | `supabase/migrations/026_orders_server_writes.sql` | Customers can't write orders directly. **Deploy the code first, then apply** |
 | `supabase/migrations/027_customisation_and_assistant.sql` | Catalogue, links, snapshot column, switches, AI ledger. Additive — safe before the code |

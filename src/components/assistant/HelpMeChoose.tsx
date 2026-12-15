@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { ChatTurn, ChooseResponse, ListMatchResponse } from "@/lib/ai/types";
 import PickCard from "./PickCard";
@@ -11,7 +11,6 @@ import {
   IconMinus,
   IconPlus,
   IconSparkle,
-  IconSpinner,
   IconUser,
 } from "@/components/packages/icons";
 import { btnPrimary, inputBase } from "@/components/packages/styles";
@@ -61,11 +60,17 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 export default function HelpMeChoose({
   open,
   initialTab = "describe",
+  initialPrompt,
+  initialPhoto,
   occasions,
   onClose,
 }: {
   open: boolean;
   initialTab?: AssistantTab;
+  /** Opened from the homepage's ask box: ask this straight away. */
+  initialPrompt?: string;
+  /** Opened from "Snap your list": read this photo straight away. */
+  initialPhoto?: File;
   occasions: string[];
   onClose: () => void;
 }) {
@@ -80,7 +85,10 @@ export default function HelpMeChoose({
     lastFocus.current = document.activeElement as HTMLElement | null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus());
+    requestAnimationFrame(() => {
+      const target = dialogRef.current?.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden]) [data-autofocus]');
+      (target ?? dialogRef.current)?.focus();
+    });
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
       if (e.key === "Tab" && dialogRef.current) {
@@ -119,7 +127,8 @@ export default function HelpMeChoose({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-ivory shadow-lift animate-rise dark:bg-forest-950 md:max-h-[86vh] md:max-w-2xl md:rounded-2xl"
+        tabIndex={-1}
+        className="relative flex max-h-[92dvh] outline-none w-full flex-col overflow-hidden rounded-t-2xl bg-ivory shadow-lift animate-rise dark:bg-forest-950 md:max-h-[86vh] md:max-w-2xl md:rounded-2xl"
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-4 bg-forest px-5 pb-4 pt-5 text-ivory md:px-6">
@@ -173,10 +182,10 @@ export default function HelpMeChoose({
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 md:px-6">
           <div role="tabpanel" id={`${titleId}-panel-describe`} aria-labelledby={`${titleId}-tab-describe`} hidden={tab !== "describe"}>
-            <DescribePanel occasions={occasions} onDone={onClose} />
+            <DescribePanel occasions={occasions} initialPrompt={initialPrompt} onDone={onClose} />
           </div>
           <div role="tabpanel" id={`${titleId}-panel-list`} aria-labelledby={`${titleId}-tab-list`} hidden={tab !== "list"}>
-            <ListPanel onDone={onClose} />
+            <ListPanel initialPhoto={initialPhoto} onDone={onClose} />
           </div>
         </div>
 
@@ -233,48 +242,173 @@ function Counter({
   );
 }
 
-function DescribePanel({ occasions, onDone }: { occasions: string[]; onDone: () => void }) {
+const DESCRIBE_STEPS = [
+  "Reading what you told us…",
+  "Looking through our packages…",
+  "Working out sizes and prices…",
+  "Almost there…",
+];
+const LIST_STEPS = [
+  "Reading your list…",
+  "Matching each item to what we stock…",
+  "Finding the box that covers most of it…",
+  "Almost there…",
+];
+
+function AiAvatar() {
+  return (
+    <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-forest text-gold">
+      <IconSparkle className="h-4 w-4" />
+    </span>
+  );
+}
+
+function AiBubble({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex gap-3">
+      <AiAvatar />
+      <div className="min-w-0 rounded-2xl rounded-tl-sm bg-white px-4 py-3 text-[15px] leading-relaxed text-ink-soft ring-1 ring-forest/10 dark:bg-forest-900 dark:text-ivory/85 dark:ring-white/10">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function UserBubble({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex justify-end pl-10">
+      <div className="min-w-0 rounded-2xl rounded-tr-sm bg-forest px-4 py-2.5 text-[15px] leading-relaxed text-ivory [overflow-wrap:anywhere] dark:bg-ivory dark:text-forest-950">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** The assistant at work: three dots and what it is doing, so a 10-second answer doesn't feel stuck. */
+function Thinking({ steps }: { steps: string[] }) {
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => setStep((s) => Math.min(s + 1, steps.length - 1)), 2800);
+    return () => window.clearInterval(timer);
+  }, [steps.length]);
+  return (
+    <div className="flex gap-3" role="status">
+      <AiAvatar />
+      <div className="rounded-2xl rounded-tl-sm bg-white px-4 py-3 ring-1 ring-forest/10 dark:bg-forest-900 dark:ring-white/10">
+        <span aria-hidden className="flex h-4 items-center gap-1.5">
+          {[0, 1, 2].map((d) => (
+            <span
+              key={d}
+              className="h-2 w-2 animate-bounce rounded-full bg-gold-600 motion-reduce:animate-none dark:bg-gold"
+              style={{ animationDelay: `${d * 160}ms` }}
+            />
+          ))}
+        </span>
+        <p className="mt-1.5 text-sm text-ink-muted dark:text-ivory/65">{steps[step]}</p>
+      </div>
+    </div>
+  );
+}
+
+function DescribePanel({
+  occasions,
+  initialPrompt,
+  onDone,
+}: {
+  occasions: string[];
+  initialPrompt?: string;
+  onDone: () => void;
+}) {
   const [who, setWho] = useState<Who | null>(null);
   const [people, setPeople] = useState(4);
   const [occasion, setOccasion] = useState<string | null>(null);
   const [budget, setBudget] = useState("");
-  const [notes, setNotes] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [notes, setNotes] = useState(initialPrompt ?? "");
+  // Opened with a question from the homepage: the conversation is already under way.
+  const [busy, setBusy] = useState(Boolean(initialPrompt));
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ChooseResponse | null>(null);
   const [history, setHistory] = useState<ChatTurn[]>([]);
   const [answer, setAnswer] = useState("");
+  /** The shopper's first message, at the top of the conversation. */
+  const [opening, setOpening] = useState<string | null>(initialPrompt ?? null);
+  /** A reply on its way to the assistant, shown while it thinks. */
+  const [pending, setPending] = useState<string | null>(null);
 
-  const ask = async (nextHistory: ChatTurn[]) => {
-    setBusy(true);
-    setError(null);
+  // Every state change in here comes after the network call, so starting it from an effect is safe.
+  const request = async (nextHistory: ChatTurn[], notesText: string): Promise<boolean> => {
     try {
       const data = await postJson<ChooseResponse>("/api/assistant/choose", {
         who,
-        people: who === "gift" ? null : people,
+        // Only the student and household questions ask for a number; otherwise "not said".
+        people: who === "student" || who === "household" ? people : null,
         occasion: who === "gift" ? occasion : null,
         budget: Number(budget.replace(/[^\d]/g, "")) || null,
-        notes,
+        notes: notesText,
         history: nextHistory,
       });
       setResult(data);
       setHistory(nextHistory);
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
+      return false;
     } finally {
       setBusy(false);
+      setPending(null);
     }
   };
 
-  const followUp = async () => {
-    if (!result || !answer.trim()) return;
+  const started = useRef(false);
+  useEffect(() => {
+    if (!initialPrompt || started.current) return;
+    started.current = true;
+    void request([], initialPrompt);
+    // Once, for the question the dialog was opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** What the form says, as the shopper's first message. */
+  const openingLine = () => {
+    const parts: string[] = [];
+    if (who === "student") parts.push(people === 1 ? "For me, a student living alone" : `For ${people} students sharing`);
+    if (who === "household") parts.push(`For my household of ${people}`);
+    if (who === "gift") parts.push(occasion ? `A gift for ${occasion}` : "A gift");
+    const amount = Number(budget.replace(/[^\d]/g, ""));
+    if (amount) parts.push(`budget about ₦${amount.toLocaleString("en-NG")}`);
+    if (notes.trim()) parts.push(notes.trim());
+    return parts.join(" · ");
+  };
+
+  const begin = () => {
+    setOpening(openingLine());
+    setBusy(true);
+    setError(null);
+    void request([], notes);
+  };
+
+  const followUp = () => {
+    const text = answer.trim();
+    if (!result || !text || busy) return;
     const turns: ChatTurn[] = [
       ...history,
       { role: "assistant" as const, text: [result.reply, result.followUp].filter(Boolean).join(" ") },
-      { role: "user" as const, text: answer.trim() },
+      { role: "user" as const, text },
     ].slice(-8);
     setAnswer("");
-    await ask(turns);
+    setPending(text);
+    setBusy(true);
+    setError(null);
+    void request(turns, notes).then((ok) => {
+      if (!ok) setAnswer(text);
+    });
+  };
+
+  const startOver = () => {
+    setResult(null);
+    setHistory([]);
+    setOpening(null);
+    setError(null);
   };
 
   const choices: { key: Who; title: string; hint: string }[] = [
@@ -283,186 +417,187 @@ function DescribePanel({ occasions, onDone }: { occasions: string[]; onDone: () 
     { key: "gift", title: "A gift", hint: "Birthday, wedding, festive, thank you" },
   ];
 
-  return (
-    <div className="space-y-6">
-      {!result && (
-        <>
-          <fieldset>
-            <legend className="mb-3 text-sm font-semibold text-forest dark:text-ivory">Who is it for?</legend>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {choices.map((c, i) => (
-                <label
-                  key={c.key}
-                  className={`flex min-h-[64px] cursor-pointer flex-col justify-center rounded-xl px-4 py-3 ring-1 transition-colors focus-within:ring-2 focus-within:ring-gold ${
-                    who === c.key
-                      ? "bg-forest text-ivory ring-forest dark:bg-ivory dark:text-forest-950 dark:ring-ivory"
-                      : "bg-white text-forest ring-forest/15 hover:ring-forest/35 dark:bg-forest-900 dark:text-ivory dark:ring-white/15"
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="who"
-                    value={c.key}
-                    checked={who === c.key}
-                    onChange={() => {
-                      setWho(c.key);
-                      if (c.key === "student") setPeople(1);
-                      if (c.key === "household") setPeople(4);
-                    }}
-                    className="sr-only"
-                    data-autofocus={i === 0 ? true : undefined}
-                  />
-                  <span className="text-sm font-semibold">{c.title}</span>
-                  <span className={`text-xs ${who === c.key ? "opacity-80" : "text-ink-muted dark:text-ivory/55"}`}>{c.hint}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-
-          {who === "student" && (
-            <Counter label="How many students share it?" value={people} max={6} onChange={setPeople} />
-          )}
-          {who === "household" && <Counter label="How many people eat at home?" value={people} max={20} onChange={setPeople} />}
-          {who === "gift" && occasions.length > 0 && (
-            <fieldset>
-              <legend className="mb-2 text-sm font-semibold text-forest dark:text-ivory">What&apos;s the occasion?</legend>
-              <div className="flex flex-wrap gap-2">
-                {occasions.map((o) => (
-                  <button
-                    key={o}
-                    type="button"
-                    aria-pressed={occasion === o}
-                    onClick={() => setOccasion(o)}
-                    className={`min-h-[40px] rounded-full px-4 text-sm font-medium ring-1 transition-colors ${
-                      occasion === o
-                        ? "bg-forest text-ivory ring-forest dark:bg-ivory dark:text-forest-950"
-                        : "text-forest ring-forest/20 hover:ring-forest/40 dark:text-ivory dark:ring-white/20"
-                    }`}
-                  >
-                    {o}
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-          )}
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[12rem_1fr]">
-            <div>
-              <label htmlFor="assistant-budget" className="mb-1.5 block text-sm font-semibold text-forest dark:text-ivory">
-                Budget <span className="font-normal text-ink-muted dark:text-ivory/55">(optional)</span>
-              </label>
-              <div className="relative">
-                <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-muted">₦</span>
-                <input
-                  id="assistant-budget"
-                  inputMode="numeric"
-                  value={budget}
-                  onChange={(e) => {
-                    const digits = e.target.value.replace(/[^\d]/g, "").slice(0, 8);
-                    setBudget(digits ? Number(digits).toLocaleString("en-NG") : "");
-                  }}
-                  placeholder="60,000"
-                  className={`${inputBase} pl-8`}
-                />
-              </div>
-            </div>
-            <div>
-              <label htmlFor="assistant-notes" className="mb-1.5 block text-sm font-semibold text-forest dark:text-ivory">
-                Anything else?
-              </label>
-              <textarea
-                id="assistant-notes"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value.slice(0, 400))}
-                rows={2}
-                placeholder="e.g. We don't eat beans, and we cook a lot of rice."
-                className={`${inputBase} min-h-[44px] resize-none py-2.5`}
-              />
-            </div>
-          </div>
-
-          {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-200">{error}</p>}
-
-          <button
-            type="button"
-            onClick={() => ask([])}
-            disabled={busy || (!who && !notes.trim())}
-            className={`${btnPrimary} w-full min-h-[52px] text-base`}
-          >
-            {busy ? (
-              <>
-                <IconSpinner className="h-4 w-4" /> Thinking…
-              </>
-            ) : (
-              <>
-                <IconSparkle className="h-4 w-4" /> Find my box
-              </>
-            )}
-          </button>
-        </>
-      )}
-
-      {result && (
-        <div className="space-y-4" aria-live="polite">
-          <div className="flex gap-3">
-            <span aria-hidden className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-forest text-gold">
-              <IconSparkle className="h-4 w-4" />
-            </span>
-            <div className="rounded-2xl rounded-tl-sm bg-white px-4 py-3 text-[15px] leading-relaxed text-ink-soft ring-1 ring-forest/10 dark:bg-forest-900 dark:text-ivory/85 dark:ring-white/10">
+  // A failed first question goes back to the form, with what was typed still there.
+  if (opening !== null && (busy || result)) {
+    return (
+      <div className="space-y-4">
+        <UserBubble>{opening}</UserBubble>
+        {history.map((turn, i) =>
+          turn.role === "user" ? (
+            <UserBubble key={i}>{turn.text}</UserBubble>
+          ) : (
+            <AiBubble key={i}>
+              <p>{turn.text}</p>
+            </AiBubble>
+          )
+        )}
+        {result && (
+          <div className="space-y-4" aria-live="polite">
+            <AiBubble>
               <p>{result.reply}</p>
               {result.followUp && <p className="mt-2 font-medium text-forest dark:text-ivory">{result.followUp}</p>}
-            </div>
+            </AiBubble>
+            {result.pick && <PickCard pick={result.pick} requestId={result.requestId} onDone={onDone} />}
           </div>
+        )}
+        {pending && <UserBubble>{pending}</UserBubble>}
+        {busy && <Thinking steps={DESCRIBE_STEPS} />}
 
-          {result.pick && <PickCard pick={result.pick} requestId={result.requestId} onDone={onDone} />}
+        {result && !busy && (
+          <>
+            <div className="rounded-xl bg-white p-3 ring-1 ring-forest/10 dark:bg-forest-900 dark:ring-white/10">
+              <label htmlFor="assistant-reply" className="mb-1.5 block text-sm font-semibold text-forest dark:text-ivory">
+                {result.followUp ? "Your answer" : "Want to change something?"}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="assistant-reply"
+                  value={answer}
+                  onChange={(e) => setAnswer(e.target.value.slice(0, 600))}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      followUp();
+                    }
+                  }}
+                  enterKeyHint="send"
+                  placeholder={result.followUp ? "Type your answer" : "e.g. Make it cheaper, or no fish please"}
+                  className={inputBase}
+                />
+                <button type="button" onClick={followUp} disabled={!answer.trim()} className={`${btnPrimary} shrink-0 px-5`}>
+                  Send
+                </button>
+              </div>
+              {error && <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-300">{error}</p>}
+            </div>
 
-          <div className="rounded-xl bg-white p-3 ring-1 ring-forest/10 dark:bg-forest-900 dark:ring-white/10">
-            <label htmlFor="assistant-reply" className="mb-1.5 block text-sm font-semibold text-forest dark:text-ivory">
-              {result.followUp ? "Your answer" : "Want to change something?"}
-            </label>
-            <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={startOver}
+              className="text-sm font-medium text-ink-muted underline-offset-4 hover:text-forest hover:underline dark:text-ivory/60"
+            >
+              Start over
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <fieldset>
+        <legend className="mb-3 text-sm font-semibold text-forest dark:text-ivory">Who is it for?</legend>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          {choices.map((c, i) => (
+            <label
+              key={c.key}
+              className={`flex min-h-[64px] cursor-pointer flex-col justify-center rounded-xl px-4 py-3 ring-1 transition-colors focus-within:ring-2 focus-within:ring-gold ${
+                who === c.key
+                  ? "bg-forest text-ivory ring-forest dark:bg-ivory dark:text-forest-950 dark:ring-ivory"
+                  : "bg-white text-forest ring-forest/15 hover:ring-forest/35 dark:bg-forest-900 dark:text-ivory dark:ring-white/15"
+              }`}
+            >
               <input
-                id="assistant-reply"
-                value={answer}
-                onChange={(e) => setAnswer(e.target.value.slice(0, 600))}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void followUp();
-                  }
+                type="radio"
+                name="who"
+                value={c.key}
+                checked={who === c.key}
+                onChange={() => {
+                  setWho(c.key);
+                  if (c.key === "student") setPeople(1);
+                  if (c.key === "household") setPeople(4);
                 }}
-                placeholder={result.followUp ? "Type your answer" : "e.g. Make it cheaper, or no fish please"}
-                className={inputBase}
+                className="sr-only"
+                data-autofocus={i === 0 ? true : undefined}
               />
-              <button type="button" onClick={followUp} disabled={busy || !answer.trim()} className={`${btnPrimary} shrink-0 px-5`}>
-                {busy ? <IconSpinner className="h-4 w-4" /> : "Send"}
-              </button>
-            </div>
-            {error && <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-300">{error}</p>}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setResult(null);
-              setHistory([]);
-              setError(null);
-            }}
-            className="text-sm font-medium text-ink-muted underline-offset-4 hover:text-forest hover:underline dark:text-ivory/60"
-          >
-            Start over
-          </button>
+              <span className="text-sm font-semibold">{c.title}</span>
+              <span className={`text-xs ${who === c.key ? "opacity-80" : "text-ink-muted dark:text-ivory/55"}`}>{c.hint}</span>
+            </label>
+          ))}
         </div>
+      </fieldset>
+
+      {who === "student" && <Counter label="How many students share it?" value={people} max={6} onChange={setPeople} />}
+      {who === "household" && <Counter label="How many people eat at home?" value={people} max={20} onChange={setPeople} />}
+      {who === "gift" && occasions.length > 0 && (
+        <fieldset>
+          <legend className="mb-2 text-sm font-semibold text-forest dark:text-ivory">What&apos;s the occasion?</legend>
+          <div className="flex flex-wrap gap-2">
+            {occasions.map((o) => (
+              <button
+                key={o}
+                type="button"
+                aria-pressed={occasion === o}
+                onClick={() => setOccasion(o)}
+                className={`min-h-[40px] rounded-full px-4 text-sm font-medium ring-1 transition-colors ${
+                  occasion === o
+                    ? "bg-forest text-ivory ring-forest dark:bg-ivory dark:text-forest-950"
+                    : "text-forest ring-forest/20 hover:ring-forest/40 dark:text-ivory dark:ring-white/20"
+                }`}
+              >
+                {o}
+              </button>
+            ))}
+          </div>
+        </fieldset>
       )}
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-[12rem_1fr]">
+        <div>
+          <label htmlFor="assistant-budget" className="mb-1.5 block text-sm font-semibold text-forest dark:text-ivory">
+            Budget <span className="font-normal text-ink-muted dark:text-ivory/55">(optional)</span>
+          </label>
+          <div className="relative">
+            <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-ink-muted">₦</span>
+            <input
+              id="assistant-budget"
+              inputMode="numeric"
+              value={budget}
+              onChange={(e) => {
+                const digits = e.target.value.replace(/[^\d]/g, "").slice(0, 8);
+                setBudget(digits ? Number(digits).toLocaleString("en-NG") : "");
+              }}
+              placeholder="60,000"
+              className={`${inputBase} pl-8`}
+            />
+          </div>
+        </div>
+        <div>
+          <label htmlFor="assistant-notes" className="mb-1.5 block text-sm font-semibold text-forest dark:text-ivory">
+            Anything else?
+          </label>
+          <textarea
+            id="assistant-notes"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value.slice(0, 400))}
+            rows={2}
+            placeholder="e.g. We don't eat beans, and we cook a lot of rice."
+            className={`${inputBase} min-h-[44px] resize-none py-2.5`}
+          />
+        </div>
+      </div>
+
+      {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-200">{error}</p>}
+
+      <button
+        type="button"
+        onClick={begin}
+        disabled={busy || (!who && !notes.trim())}
+        className={`${btnPrimary} w-full min-h-[52px] text-base`}
+      >
+        <IconSparkle className="h-4 w-4" /> Find my box
+      </button>
     </div>
   );
 }
 
-function ListPanel({ onDone }: { onDone: () => void }) {
+function ListPanel({ initialPhoto, onDone }: { initialPhoto?: File; onDone: () => void }) {
   const [text, setText] = useState("");
   const [photo, setPhoto] = useState<{ blob: Blob; preview: string } | null>(null);
   const [people, setPeople] = useState<number | null>(null);
-  const [busy, setBusy] = useState(false);
+  // Opened with a photo from the homepage: reading starts at once.
+  const [busy, setBusy] = useState(Boolean(initialPhoto));
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ListMatchResponse | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -480,13 +615,12 @@ function ListPanel({ onDone }: { onDone: () => void }) {
     }
   };
 
-  const submit = async () => {
-    setBusy(true);
-    setError(null);
+  // Every state change in here comes after the network call, so starting it from an effect is safe.
+  const send = async (photoBlob: Blob | null) => {
     try {
       const form = new FormData();
       if (text.trim()) form.set("text", text.trim());
-      if (photo) form.set("photo", photo.blob, "list.jpg");
+      if (photoBlob) form.set("photo", photoBlob, "list.jpg");
       if (people) form.set("people", String(people));
       const res = await fetch("/api/assistant/list", { method: "POST", body: form });
       const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: ListMatchResponse } | null;
@@ -499,10 +633,69 @@ function ListPanel({ onDone }: { onDone: () => void }) {
     }
   };
 
+  const started = useRef(false);
+  useEffect(() => {
+    if (!initialPhoto || started.current) return;
+    started.current = true;
+    void (async () => {
+      let blob: Blob;
+      try {
+        blob = await shrinkPhoto(initialPhoto);
+      } catch {
+        setBusy(false);
+        setError("We couldn't open that photo. Try another one, or type your list.");
+        return;
+      }
+      setPhoto({ blob, preview: URL.createObjectURL(blob) });
+      await send(blob);
+    })();
+    // Once, for the photo the dialog was opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const submit = () => {
+    setBusy(true);
+    setError(null);
+    void send(photo?.blob ?? null);
+  };
+
+  /** The list as the shopper's message: the photo, the typed lines, or both. */
+  const yourList = (
+    <UserBubble>
+      {photo ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={photo.preview} alt="Your list" className="max-h-44 rounded-lg" />
+      ) : (
+        !text.trim() && (
+          <span className="inline-flex items-center gap-2">
+            <IconCamera className="h-4 w-4" /> Your list
+          </span>
+        )
+      )}
+      {text.trim() && (
+        <p className={`whitespace-pre-line ${photo ? "mt-2" : ""}`}>
+          {text.trim().length > 240 ? `${text.trim().slice(0, 240)}…` : text.trim()}
+        </p>
+      )}
+    </UserBubble>
+  );
+
+  if (busy) {
+    return (
+      <div className="space-y-4">
+        {yourList}
+        <Thinking steps={LIST_STEPS} />
+      </div>
+    );
+  }
+
   if (result) {
     return (
       <div className="space-y-4" aria-live="polite">
-        <p className="text-[15px] leading-relaxed text-ink-soft dark:text-ivory/85">{result.summary}</p>
+        {yourList}
+        <AiBubble>
+          <p>{result.summary}</p>
+        </AiBubble>
         {result.pick && <PickCard pick={result.pick} requestId={result.requestId} onDone={onDone} />}
         <ListGroup title="Already in the box" items={result.covered} />
         <ListGroup title="Added for you" items={result.added} />
@@ -587,15 +780,7 @@ function ListPanel({ onDone }: { onDone: () => void }) {
         disabled={busy || (!text.trim() && !photo)}
         className={`${btnPrimary} w-full min-h-[52px] text-base`}
       >
-        {busy ? (
-          <>
-            <IconSpinner className="h-4 w-4" /> Reading your list…
-          </>
-        ) : (
-          <>
-            <IconSparkle className="h-4 w-4" /> Match my list
-          </>
-        )}
+        <IconSparkle className="h-4 w-4" /> Match my list
       </button>
       <p className="text-xs text-ink-muted dark:text-ivory/55">
         Your photo is read once to find the items and is not stored.
