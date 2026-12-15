@@ -14,6 +14,7 @@ import {
   IconUser,
 } from "@/components/packages/icons";
 import { btnPrimary, inputBase } from "@/components/packages/styles";
+import { shrinkPhoto as shrinkToEdge } from "@/lib/shrink-photo";
 
 export type AssistantTab = "describe" | "list";
 type Who = "student" | "household" | "gift";
@@ -22,27 +23,7 @@ type Who = "student" | "household" | "gift";
 const PHOTO_EDGE = 1600;
 
 /** Shrink a phone photo to a JPEG the server and the model can handle. */
-async function shrinkPhoto(file: File): Promise<Blob> {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error("unreadable"));
-      el.src = url;
-    });
-    const scale = Math.min(1, PHOTO_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.round(img.naturalWidth * scale);
-    canvas.height = Math.round(img.naturalHeight * scale);
-    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("unreadable"))), "image/jpeg", 0.85)
-    );
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
+const shrinkPhoto = (file: File): Promise<Blob> => shrinkToEdge(file, PHOTO_EDGE);
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
   const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });

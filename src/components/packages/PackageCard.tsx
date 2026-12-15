@@ -58,6 +58,8 @@ export default function PackageCard({
       >
         <PackageVisual
           pkg={pkg}
+          photos={pkg.photos}
+          itemCount={pkg.itemCount}
           ground={ground === "forest" ? "forest" : "ivory"}
           priority={priority}
           sizes="(min-width: 768px) 33vw, 40vw"

@@ -1,6 +1,7 @@
+import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import type { CardPackage } from "@/lib/package-utils";
+import { PICTURE_PHOTOS, type CardPackage, type ItemPhoto } from "@/lib/package-utils";
 import PackageCard from "./PackageCard";
 import { PackageLineupArt } from "./PackageArt";
 import { IconArrowRight, IconBox, IconCheckBadge, IconLock, IconSparkle, IconTruck } from "./icons";
@@ -28,11 +29,32 @@ function GoldLine() {
 }
 
 /**
+ * The hero's picture: photos of what the packages hold once at least four
+ * items have one (migration 029), otherwise the illustrated lineup.
+ * Decoration either way: the photos carry no alt text.
+ */
+function HeroPicture({ photos = [] }: { photos?: ItemPhoto[] }) {
+  if (photos.length < PICTURE_PHOTOS) return <PackageLineupArt className="mx-auto w-full max-w-[34rem]" />;
+  return (
+    <div className="mx-auto grid aspect-square w-full max-w-[28rem] grid-cols-2 gap-3 pb-6">
+      {photos.slice(0, PICTURE_PHOTOS).map((photo, i) => (
+        <div
+          key={photo.url}
+          className={`relative overflow-hidden rounded-2xl bg-white shadow-lift ring-1 ring-white/10 ${i % 2 === 1 ? "translate-y-6" : ""}`}
+        >
+          <Image src={photo.url} alt="" fill sizes="(min-width: 768px) 14rem, 45vw" unoptimized className="object-cover" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
  * The homepage's package hero: the headline, the promise, and the lineup.
  * Shown while the shopping assistant is off; while it is on, the homepage
  * leads with `AssistantHomeHero` instead.
  */
-export function HomeHero() {
+export function HomeHero({ photos }: { photos?: ItemPhoto[] } = {}) {
   return (
     <section className="relative overflow-hidden bg-forest text-ivory">
       <ForestGlow />
@@ -57,7 +79,7 @@ export function HomeHero() {
           </div>
         </div>
         <div className="animate-rise [animation-delay:120ms]">
-          <PackageLineupArt className="mx-auto w-full max-w-[34rem]" />
+          <HeroPicture photos={photos} />
         </div>
       </div>
       <GoldLine />
@@ -69,10 +91,11 @@ export function HomeHero() {
  * The homepage hero while the shopping assistant is on. The assistant is the
  * store's core feature, so it is the first thing a visitor sees: the headline
  * says so, and `assistant` — the ask box (`HeroAssistant`) — sits where the
- * buttons were. Browsing is one link away. On wider screens the lineup art
- * carries a short example conversation (decoration; hidden from screen readers).
+ * buttons were. Browsing is one link away. On wider screens the picture (the
+ * items' photos, or the lineup art until there are four) carries a short example
+ * conversation (decoration; hidden from screen readers).
  */
-export function AssistantHomeHero({ assistant }: { assistant: ReactNode }) {
+export function AssistantHomeHero({ assistant, photos }: { assistant: ReactNode; photos?: ItemPhoto[] }) {
   const browse =
     "inline-flex min-h-[44px] items-center gap-1.5 font-semibold text-ivory underline-offset-4 transition-colors hover:text-gold-200 hover:underline";
   return (
@@ -108,7 +131,7 @@ export function AssistantHomeHero({ assistant }: { assistant: ReactNode }) {
           </p>
         </div>
         <div aria-hidden className="relative hidden animate-rise [animation-delay:120ms] md:block">
-          <PackageLineupArt className="mx-auto w-full max-w-[34rem]" />
+          <HeroPicture photos={photos} />
           <div className="absolute right-0 top-0 max-w-[15rem] rounded-2xl rounded-br-sm bg-ivory px-4 py-2.5 text-sm leading-snug text-forest shadow-lift animate-rise [animation-delay:500ms]">
             We&apos;re five at home. No beans, please.
           </div>

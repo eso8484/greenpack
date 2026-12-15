@@ -1,7 +1,8 @@
 import dynamic from "next/dynamic";
 import { isFoodstuffOnly } from "@/lib/storefront-mode";
 import { getPublicPackages } from "@/lib/packages";
-import { corePackages, occasionalPackages, toCardPackage } from "@/lib/package-utils";
+import { PICTURE_PHOTOS, corePackages, itemPhotoMap, occasionalPackages, toCardPackage } from "@/lib/package-utils";
+import { readCatalogue } from "@/lib/catalogue";
 import { AssistantHomeHero, CoreRow, HomeHero, TrustStrip } from "@/components/packages/StorefrontSections";
 import OccasionRow from "@/components/packages/OccasionRow";
 import HeroAssistant from "@/components/assistant/HeroAssistant";
@@ -26,17 +27,24 @@ const MarketplaceHome = dynamic(() => import("@/components/home/MarketplaceHome"
 export default async function Home() {
   if (!isFoodstuffOnly()) return <MarketplaceHome />;
 
-  const [packages, assistantOn] = await Promise.all([getPublicPackages(), assistantAvailable()]);
-  const core = corePackages(packages).map(toCardPackage);
-  const occasions = occasionalPackages(packages).map(toCardPackage);
+  const [packages, assistantOn, catalogue] = await Promise.all([
+    getPublicPackages(),
+    assistantAvailable(),
+    readCatalogue(),
+  ]);
+  const photos = itemPhotoMap(catalogue.items);
+  const core = corePackages(packages).map((p) => toCardPackage(p, photos));
+  const occasions = occasionalPackages(packages).map((p) => toCardPackage(p, photos));
   const occasionNames = occasions.map((o) => o.occasion).filter((o): o is string => Boolean(o));
+  // The hero's photos: what the everyday packages hold, one photo per item.
+  const heroPhotos = [...new Map(core.flatMap((c) => c.photos).map((p) => [p.url, p])).values()].slice(0, PICTURE_PHOTOS);
 
   return (
     <>
       {assistantOn && packages.length > 0 ? (
-        <AssistantHomeHero assistant={<HeroAssistant occasions={occasionNames} />} />
+        <AssistantHomeHero assistant={<HeroAssistant occasions={occasionNames} />} photos={heroPhotos} />
       ) : (
-        <HomeHero />
+        <HomeHero photos={heroPhotos} />
       )}
       <CoreRow packages={core} />
       {occasions.length > 0 && <OccasionRow packages={occasions} />}

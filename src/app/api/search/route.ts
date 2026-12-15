@@ -4,7 +4,8 @@ import { dbGetShops } from "@/lib/db";
 import { isFoodstuffOnly } from "@/lib/storefront-mode";
 import { getPublicPackages } from "@/lib/packages";
 import { searchPackages } from "@/lib/package-search";
-import { toCardPackage, type CardPackage } from "@/lib/package-utils";
+import { itemPhotoMap, toCardPackage, type CardPackage } from "@/lib/package-utils";
+import { readCatalogue } from "@/lib/catalogue";
 
 type SearchResultType = "package" | "shop" | "service" | "product";
 
@@ -78,15 +79,15 @@ export async function GET(request: Request) {
 
     // Packages lead every search, and in Foodstuff-only mode they are the whole
     // answer (build prompt §13.3) — hidden categories never reach a result.
-    const packageResults: SearchResult[] = searchPackages(await getPublicPackages(), query).map(
-      (hit) => ({
-        id: hit.pkg.id,
-        type: "package",
-        data: toCardPackage(hit.pkg),
-        relevance: hit.score + 100,
-        matchedItems: hit.matchedItems,
-      })
-    );
+    const hits = searchPackages(await getPublicPackages(), query);
+    const photos = hits.length > 0 ? itemPhotoMap((await readCatalogue()).items) : {};
+    const packageResults: SearchResult[] = hits.map((hit) => ({
+      id: hit.pkg.id,
+      type: "package",
+      data: toCardPackage(hit.pkg, photos),
+      relevance: hit.score + 100,
+      matchedItems: hit.matchedItems,
+    }));
     if (isFoodstuffOnly()) {
       return NextResponse.json({ success: true, data: packageResults });
     }

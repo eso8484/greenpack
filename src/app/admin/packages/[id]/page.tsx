@@ -9,6 +9,7 @@ import ImageUpload from "@/components/ui/ImageUpload";
 import PackageCard from "@/components/packages/PackageCard";
 import { siteUrl } from "@/lib/hosts";
 import { unitsFromQuantity } from "@/lib/units";
+import { itemPhotoMap, linePhotos } from "@/lib/package-utils";
 
 /**
  * The package editor (build prompt §7): details and photo, the sizes and their
@@ -319,6 +320,18 @@ export default function PackageEditorPage() {
   };
 
   // The card exactly as the storefront will draw it.
+  // The card's item photos: the default size's lines, picked as the store picks
+  // them (`linePhotos`), from items customers can see.
+  const previewPhotos = useMemo(() => {
+    const size = options.find((o) => o.isDefault) ?? options[0];
+    const lines = rows
+      .map((r, ri) => ({ r, sortOrder: (ri + 1) * 10 }))
+      .filter(({ r }) => size && r.name.trim() && r.cells[size.id]?.included)
+      .map(({ r, sortOrder }) => ({ groupLabel: r.group || null, sortOrder, catalogueItemId: r.itemId || null }));
+    const photos = itemPhotoMap(catalogue.filter((c) => c.isActive));
+    return { photos: linePhotos(lines, photos), itemCount: lines.length };
+  }, [rows, options, catalogue]);
+
   const preview = useMemo(
     () => ({
       id: params.id ?? "preview",
@@ -328,6 +341,10 @@ export default function PackageEditorPage() {
       occasion: details.occasion || null,
       shortPromise: details.shortPromise || "One line of promise.",
       imageUrl: details.imageUrl || null,
+      // The items' photos, in the editor's order — what the card shows until the
+      // package has a photo of its own (gift boxes keep the illustration).
+      photos: previewPhotos.photos,
+      itemCount: previewPhotos.itemCount,
       sortOrder: 0,
       isActive: true,
       options: options.map((o, i) => ({
@@ -341,7 +358,7 @@ export default function PackageEditorPage() {
         sortOrder: i,
       })),
     }),
-    [details, options, params.id]
+    [details, options, params.id, previewPhotos]
   );
 
   const save = async () => {
@@ -514,7 +531,8 @@ export default function PackageEditorPage() {
           <section className={section}>
             <h2 className="text-lg font-semibold text-gray-900 dark:text-white">Photo of the packed box</h2>
             <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-              On an ivory or deep green background. Without a photo the site shows the illustrated box.
+              On an ivory or deep green background. Without one, an everyday package is pictured by its items&apos;
+              photos (add them in Items &amp; prices), and a gift package shows the illustrated gift box.
             </p>
             <div className="mt-4">
               <ImageUpload value={details.imageUrl} onChange={(url) => setDetail("imageUrl", url)} folder="packages" />

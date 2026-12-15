@@ -1,9 +1,10 @@
 "use client";
 
+import Image from "next/image";
 import { useId, useMemo, useRef, useState } from "react";
 import type { CatalogueItem } from "@/types";
 import { formatNaira, PACKAGE_GROUP_ORDER } from "@/lib/package-utils";
-import { IconList, IconPlus, IconSearch } from "./icons";
+import { IconLeaf, IconList, IconPlus, IconSearch } from "./icons";
 import { inputBase } from "./styles";
 
 const normalise = (s: string) =>
@@ -62,6 +63,8 @@ export default function ItemPicker({
   const uid = useId();
   const listId = `${uid}-list`;
   const optionId = (id: string) => `${uid}-opt-${id}`;
+  // Item photos (migration 029): once any item has one, every row gets the slot.
+  const anyPhoto = useMemo(() => items.some((i) => i.imageUrl), [items]);
 
   const results = useMemo(() => {
     const found = searchCatalogue(items, query);
@@ -201,6 +204,19 @@ export default function ItemPicker({
                         isActive ? "bg-forest/[0.06] dark:bg-ivory/[0.07]" : ""
                       }`}
                     >
+                      {anyPhoto &&
+                        (item.imageUrl ? (
+                          <span className="relative h-9 w-9 shrink-0 overflow-hidden rounded-md bg-white ring-1 ring-forest/10 dark:ring-white/10">
+                            <Image src={item.imageUrl} alt="" fill sizes="36px" unoptimized className="object-cover" />
+                          </span>
+                        ) : (
+                          <span
+                            aria-hidden
+                            className="grid h-9 w-9 shrink-0 place-items-center rounded-md bg-forest/[0.04] text-forest/30 dark:bg-ivory/[0.05] dark:text-ivory/25"
+                          >
+                            <IconLeaf className="h-3.5 w-3.5" />
+                          </span>
+                        ))}
                       <span className="min-w-0 flex-1">
                         <span className="block truncate font-medium text-forest dark:text-ivory">{item.name}</span>
                         <span className="block truncate text-xs text-ink-muted dark:text-ivory/55">

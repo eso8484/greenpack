@@ -331,6 +331,7 @@ export const SEED_CATALOGUE: CatalogueItem[] = (() => {
       isAddable: true,
       isActive: !RETIRED.has(name),
       sortOrder: n * 10,
+      imageUrl: null,
     });
   };
   for (const { group, rows } of CORE_MATRIX) for (const row of rows) add(row[0], group);

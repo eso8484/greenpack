@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { getPublicPackages } from "@/lib/packages";
-import { corePackages, occasionalPackages, toCardPackage } from "@/lib/package-utils";
+import { corePackages, itemPhotoMap, occasionalPackages, toCardPackage } from "@/lib/package-utils";
+import { readCatalogue } from "@/lib/catalogue";
 import { CoreRow, PackagesHeaderBand, TrustStrip } from "@/components/packages/StorefrontSections";
 import OccasionRow from "@/components/packages/OccasionRow";
 import AssistantLauncher from "@/components/assistant/AssistantLauncher";
@@ -18,9 +19,14 @@ export const metadata: Metadata = {
  * order, the Occasional row, the trust strip. No filters, no tiers, no tabs.
  */
 export default async function PackagesPage() {
-  const [packages, assistantOn] = await Promise.all([getPublicPackages(), assistantAvailable()]);
-  const core = corePackages(packages).map(toCardPackage);
-  const occasions = occasionalPackages(packages).map(toCardPackage);
+  const [packages, assistantOn, catalogue] = await Promise.all([
+    getPublicPackages(),
+    assistantAvailable(),
+    readCatalogue(),
+  ]);
+  const photos = itemPhotoMap(catalogue.items);
+  const core = corePackages(packages).map((p) => toCardPackage(p, photos));
+  const occasions = occasionalPackages(packages).map((p) => toCardPackage(p, photos));
   const occasionNames = occasions.map((o) => o.occasion).filter((o): o is string => Boolean(o));
 
   return (

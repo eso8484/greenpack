@@ -6,6 +6,7 @@ import { useWishlist } from "@/hooks/useWishlist";
 import { useStorefrontMode } from "@/components/providers/StorefrontModeProvider";
 import type { FoodPackage } from "@/types";
 import PackageCard from "@/components/packages/PackageCard";
+import { toCardPackage, type CardPackage, type ItemPhotoMap } from "@/lib/package-utils";
 import dynamic from "next/dynamic";
 import { btnPrimary, eyebrow } from "@/components/packages/styles";
 import { IconHeart } from "@/components/packages/icons";
@@ -26,14 +27,16 @@ export default function WishlistPage() {
   const { foodstuffOnly } = useStorefrontMode();
   const { items, removeFromWishlist } = useWishlist();
   const savedIds = items.filter((i) => i.type === "package").map((i) => i.id);
-  const [live, setLive] = useState<FoodPackage[] | null>(null);
+  const [live, setLive] = useState<CardPackage[] | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     fetch("/api/packages")
       .then((r) => r.json())
-      .then((json: { data?: FoodPackage[] }) => {
-        if (!cancelled) setLive(Array.isArray(json.data) ? json.data : []);
+      .then((json: { data?: FoodPackage[]; photos?: ItemPhotoMap }) => {
+        if (cancelled) return;
+        const photos = json.photos ?? {};
+        setLive(Array.isArray(json.data) ? json.data.map((pkg) => toCardPackage(pkg, photos)) : []);
       })
       .catch(() => {
         if (!cancelled) setLive([]);

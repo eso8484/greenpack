@@ -1,13 +1,19 @@
 "use client";
 
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { CatalogueItem } from "@/types";
 import { formatNaira } from "@/lib/package-utils";
+import { shrinkPhoto } from "@/lib/shrink-photo";
 import Switch from "@/components/admin/Switch";
+import { IconCamera, IconClose } from "@/components/packages/icons";
 
 type Row = CatalogueItem & { usedBy: number };
-type Filter = "all" | "unpriced" | "hidden";
+type Filter = "all" | "unpriced" | "nophoto" | "hidden";
+
+/** Long edge of an item photo, in pixels: sharp in the photo viewer, light in a list of thirty. */
+const ITEM_PHOTO_EDGE = 1000;
 
 const input =
   "w-full min-h-[40px] rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-900 focus:border-forest focus:outline-none focus:ring-2 focus:ring-gold/40 dark:border-gray-600 dark:bg-gray-900 dark:text-white";
@@ -25,6 +31,10 @@ function parsePrice(text: string): number | null {
  * ("1 kg", "tin"), priced once here. Customers use these prices to change what
  * is in a package: what they take out pays for what they add, and a box never
  * costs less than its package. An item with no price can't be added or changed.
+ *
+ * Each item can carry a photo (migration 029): customers see it beside the item
+ * in every package, and an everyday package without a photo of its own is
+ * pictured by its items' photos.
  */
 export default function AdminItemsPage() {
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -75,6 +85,7 @@ export default function AdminItemsPage() {
     const q = query.trim().toLowerCase();
     return (rows ?? []).filter((r) => {
       if (filter === "unpriced" && r.priceNgn) return false;
+      if (filter === "nophoto" && (r.imageUrl || !r.isActive)) return false;
       if (filter === "hidden" && r.isActive) return false;
       if (!q) return true;
       return r.name.toLowerCase().includes(q) || r.aliases.some((a) => a.includes(q));
@@ -83,6 +94,7 @@ export default function AdminItemsPage() {
 
   const priced = rows?.filter((r) => r.isActive && r.priceNgn).length ?? 0;
   const active = rows?.filter((r) => r.isActive).length ?? 0;
+  const photographed = rows?.filter((r) => r.isActive && r.imageUrl).length ?? 0;
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-8">
@@ -91,6 +103,15 @@ export default function AdminItemsPage() {
         Price each item once, per unit. Customers use these prices to change what&apos;s in a package — more, less, none,
         or something added. What they take out pays for what they add, and a box never costs less than its package. An
         item without a price can&apos;t be added or changed.
+      </p>
+      <p className="mt-2 max-w-3xl text-sm text-gray-600 dark:text-gray-400">
+        Tap the square beside an item to add its photo. Customers see it beside the item in every package, and an
+        everyday package without a photo of its own is pictured by its items.{" "}
+        {rows !== null && (
+          <span className="font-medium text-gray-900 dark:text-white">
+            {photographed} of {active} items have a photo.
+          </span>
+        )}
       </p>
 
       <section className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
@@ -124,6 +145,7 @@ export default function AdminItemsPage() {
             [
               ["all", "All"],
               ["unpriced", "Not priced"],
+              ["nophoto", "No photo"],
               ["hidden", "Hidden"],
             ] as const
           ).map(([key, label]) => (
@@ -206,18 +228,21 @@ function ItemRow({ row, onSaved }: { row: Row; onSaved: (row: Row) => void }) {
   return (
     <li className={`p-4 ${row.isActive ? "" : "opacity-60"}`}>
       <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[1fr_auto_auto]">
-        <div className="min-w-0">
-          <p className="font-medium text-gray-900 dark:text-white">
-            {row.name}
-            {!row.priceNgn && row.isActive && (
-              <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">Not priced</span>
-            )}
-          </p>
-          <p className="truncate text-xs text-gray-500 dark:text-gray-400">
-            {row.unitLabel ? `per ${row.unitLabel}` : "No unit yet"} · {row.groupLabel ?? "No heading"} ·{" "}
-            {row.usedBy ? `in ${row.usedBy} package ${row.usedBy === 1 ? "line" : "lines"}` : "not in a package"}
-            {row.aliases.length ? ` · also ${row.aliases.join(", ")}` : ""}
-          </p>
+        <div className="flex min-w-0 items-center gap-3">
+          <ItemPhotoControl row={row} onSaved={onSaved} />
+          <div className="min-w-0">
+            <p className="font-medium text-gray-900 dark:text-white">
+              {row.name}
+              {!row.priceNgn && row.isActive && (
+                <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">Not priced</span>
+              )}
+            </p>
+            <p className="truncate text-xs text-gray-500 dark:text-gray-400">
+              {row.unitLabel ? `per ${row.unitLabel}` : "No unit yet"} · {row.groupLabel ?? "No heading"} ·{" "}
+              {row.usedBy ? `in ${row.usedBy} package ${row.usedBy === 1 ? "line" : "lines"}` : "not in a package"}
+              {row.aliases.length ? ` · also ${row.aliases.join(", ")}` : ""}
+            </p>
+          </div>
         </div>
         <form
           className="flex items-center gap-2"
@@ -268,6 +293,100 @@ function ItemRow({ row, onSaved }: { row: Row; onSaved: (row: Row) => void }) {
         />
       )}
     </li>
+  );
+}
+
+/** Shrink a photo in the browser, store it (/api/upload), and return its public https link. */
+async function uploadItemPhoto(file: File): Promise<string> {
+  let blob: Blob;
+  try {
+    blob = await shrinkPhoto(file, ITEM_PHOTO_EDGE, 0.82);
+  } catch {
+    throw new Error("That file couldn't be read as a photo. Try a JPEG or PNG.");
+  }
+  const form = new FormData();
+  form.append("file", new File([blob], "item.jpg", { type: "image/jpeg" }));
+  form.append("folder", "items");
+  const res = await fetch("/api/upload", { method: "POST", body: form, credentials: "include" });
+  const json = (await res.json().catch(() => null)) as { success?: boolean; url?: string; error?: string } | null;
+  if (!res.ok || !json?.success || !json.url) throw new Error(json?.error || "The photo didn't upload. Try again.");
+  return json.url;
+}
+
+/**
+ * The item's photo: a square that opens the camera or the gallery (on a phone,
+ * the owner can photograph the item right there). A photo replaces the old
+ * one; the × on its corner takes it off. The stored file stays in Storage:
+ * past pages may still point at it.
+ */
+function ItemPhotoControl({ row, onSaved }: { row: Row; onSaved: (row: Row) => void }) {
+  const [busy, setBusy] = useState(false);
+  const inputId = `photo-${row.id}`;
+
+  const run = async (work: () => Promise<string | null>, message: string) => {
+    setBusy(true);
+    try {
+      const imageUrl = await work();
+      const data = await patchItem(row.id, { image_url: imageUrl });
+      onSaved({ ...data, usedBy: row.usedBy });
+      toast.success(message);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't save the photo");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="relative shrink-0">
+      <input
+        id={inputId}
+        type="file"
+        accept="image/*"
+        disabled={busy}
+        className="peer sr-only"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void run(() => uploadItemPhoto(file), `Photo saved for ${row.name}`);
+        }}
+      />
+      <label
+        htmlFor={inputId}
+        className={`relative grid h-14 w-14 cursor-pointer place-items-center overflow-hidden rounded-lg peer-focus-visible:ring-2 peer-focus-visible:ring-gold ${
+          row.imageUrl
+            ? "bg-white ring-1 ring-gray-200 dark:ring-gray-700"
+            : "border-2 border-dashed border-gray-300 text-gray-400 hover:border-forest hover:text-forest dark:border-gray-600 dark:text-gray-500"
+        } ${busy ? "pointer-events-none" : ""}`}
+      >
+        {row.imageUrl ? (
+          <Image src={row.imageUrl} alt="" fill sizes="56px" unoptimized className="object-cover" />
+        ) : (
+          <span aria-hidden className="flex flex-col items-center gap-0.5 text-[10px] font-medium leading-none">
+            <IconCamera className="h-5 w-5" />
+            Photo
+          </span>
+        )}
+        {busy && (
+          <span className="absolute inset-0 grid place-items-center bg-white/80 text-[10px] font-medium text-gray-700 dark:bg-gray-900/80 dark:text-gray-200">
+            Saving…
+          </span>
+        )}
+        <span className="sr-only">{row.imageUrl ? `Change the photo of ${row.name}` : `Add a photo of ${row.name}`}</span>
+      </label>
+      {row.imageUrl && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void run(async () => null, `Photo removed from ${row.name}`)}
+          aria-label={`Remove the photo of ${row.name}`}
+          title="Remove the photo"
+          className="absolute -right-2 -top-2 grid h-7 w-7 place-items-center rounded-full bg-white text-gray-600 shadow ring-1 ring-gray-300 hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold disabled:opacity-50 dark:bg-gray-800 dark:text-gray-300 dark:ring-gray-600"
+        >
+          <IconClose className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
   );
 }
 

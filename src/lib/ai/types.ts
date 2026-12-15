@@ -3,6 +3,7 @@
  * renders these; every price in them was read from the database by the server.
  */
 import type { PackageCategory, PackageCustomisation } from "@/types/packages";
+import type { ItemPhoto } from "@/lib/package-utils";
 
 /** One recommended box, fully resolved and priced by the server. */
 export interface AssistantPick {
@@ -11,6 +12,10 @@ export interface AssistantPick {
   name: string;
   category: PackageCategory;
   imageUrl: string | null;
+  /** Photos of what the size holds (migration 029) — the card's picture until the box has a photo. */
+  photos: ItemPhoto[];
+  /** Lines in the size's "What's inside" — the picture's "+N more". */
+  itemCount: number;
   optionId: string;
   optionLabel: string;
   multiSize: boolean;

@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import Image from "next/image";
 import { BLUR_PLACEHOLDER } from "@/lib/utils";
+import { shrinkPhoto } from "@/lib/shrink-photo";
 import MakeImageWithGoogle from "./MakeImageWithGoogle";
 
 interface ImageUploadProps {
@@ -14,6 +15,8 @@ interface ImageUploadProps {
 }
 
 const MAX_SIZE_MB = 5;
+/** Long edge a too-large photo is shrunk to before upload. */
+const SHRINK_EDGE = 2000;
 const UPLOAD_TIMEOUT_MS = 60_000;
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
@@ -65,8 +68,24 @@ export default function ImageUpload({
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleFile = async (file: File) => {
+  const handleFile = async (picked: File) => {
     setError(null);
+    let file = picked;
+
+    // A phone photo over the limit, or in a format the upload refuses (an
+    // iPhone's HEIC), is shrunk to a JPEG in the browser rather than turned
+    // away. Everything else (and every GIF, which may be animated) uploads
+    // exactly as chosen.
+    const tooBig = file.size > MAX_SIZE_MB * 1024 * 1024;
+    if ((tooBig || !ALLOWED_TYPES.includes(file.type)) && file.type.startsWith("image/") && file.type !== "image/gif") {
+      try {
+        const blob = await shrinkPhoto(file, SHRINK_EDGE);
+        file = new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+      } catch {
+        setError("That photo couldn't be read. Try a JPEG or PNG.");
+        return;
+      }
+    }
 
     if (!ALLOWED_TYPES.includes(file.type)) {
       setError("Only JPEG, PNG, WebP, or GIF images are allowed");

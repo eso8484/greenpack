@@ -155,6 +155,7 @@ supabase/
   └── 026_orders_server_writes.sql                 # customers lose INSERT/UPDATE on orders + order_items — deploy the code FIRST (applied in prod)
   └── 027_customisation_and_assistant.sql          # catalogue_items (unpriced seed), package_items links, order snapshot, store_settings, ai_requests (applied in prod)
   └── 028_itemized_boxes.sql                       # every live line linked (milk/malt per 100 g, gift lines with quantities) — apply WITH the repricing
+  └── 029_item_photos.sql                          # catalogue_items.image_url (https only) — item photos (applied in prod)
 ```
 
 `src/lib/vendor-identity.ts` — the one home for the split vendor/customer identity rule (see
@@ -196,7 +197,7 @@ supabase/
 | `/admin/orders/[id]` | Client | ✅ admin | Printable packing slip with the per-size contents as a tick-list |
 | `/admin/packages` | Client | ✅ admin | List / add / edit / hide packages; `/admin/packages/[id]` (or `new`) is the editor |
 | `/admin/categories` | Client | ✅ admin | One visibility switch per category, audit-logged |
-| `/admin/items` | Client | ✅ admin | Items & prices — price each item per unit; the "Let customers change what's inside" switch |
+| `/admin/items` | Client | ✅ admin | Items & prices — price each item per unit, add each item's photo; the "Let customers change what's inside" switch |
 | `/admin/assistant` | Client | ✅ admin | Shopping assistant — on/off switch, model status, asked → added → bought, items asked for but not stocked |
 | `/admin/verify` | Client | ✅ admin (aal1) | Google Authenticator: QR set-up on the first sign-in, the 6-digit code on every sign-in after. The one console page open before the code |
 | `/foodstuff` | Client | — | **Closed in Foodstuff-only mode** (308 → `/packages`). Legacy market-run ordering; its tables were never migrated in prod |
@@ -280,9 +281,9 @@ Foodstuff-only mode.
 **Design system.** Tokens in `tailwind.config.ts`: `forest` (#0F3D2E), `gold` (#C9A24B), `ivory`
 (#FAF6EC), `ink`; `font-display` = Playfair Display (headings only — prices stay in Inter, Playfair has
 no ₦). Gold is **decoration only** on ivory (2.2:1) — use `gold-700` for gold text on light grounds.
-Shared class strings in `src/components/packages/styles.ts` (44px+ controls). Package pictures are the
-owner's photo when `image_url` is set, otherwise the isometric SVG in `PackageArt.tsx`. Storefront icons
-are inline SVG (`components/packages/icons.tsx`).
+Shared class strings in `src/components/packages/styles.ts` (44px+ controls). A package's picture is
+the owner's photo of the box, else (except gift packages) photos of its items, else the isometric SVG
+in `PackageArt.tsx` — see **Item photos**. Storefront icons are inline SVG (`components/packages/icons.tsx`).
 
 **Performance rules** (brief §9: under 3 s on a typical mobile connection):
 - `public/fonts/material-symbols-outlined.woff2` is a **25 KB subset** of the 4 MB icon font, not
@@ -381,6 +382,43 @@ may take items out, change amounts, and add items from a priced list. Owner swit
   `?draft=1` from the assistant), cart line id `pkg:<pkg>:<opt>:<signature>`, `order_items.customisation`
   (server snapshot; `price` includes the surcharge), packing slip (Leave out / More / Less / Added tags,
   "usually …"), emails, order history, admin queue badge.
+
+### Item photos (migration 029)
+Asked for by the owner on 2026-12-15: customers should see what the items in a package look like,
+and the illustrated boxes should give way to photos of the food — except on the gift packages.
+
+- **Data.** `catalogue_items.image_url`: nullable, https only, at most 1000 characters (a CHECK
+  constraint; the zod rule in `admin-item-schema.ts` says the same). `readCatalogue()` selects `*`,
+  so the code runs before 029 is applied (no column = no photo); saving a photo before it answers
+  **503** "needs database migration 029" (PostgREST `PGRST204`). **029 is applied to production**
+  (2026-12-15, recorded as `20261215024918`), so this only matters on a fresh database.
+- **Admin.** On `/admin/items` a 56 px square beside each item opens the camera or the gallery. The
+  photo is shrunk in the browser to a 1000 px JPEG (`src/lib/shrink-photo.ts`), stored through
+  `/api/upload` (folder `items`) and saved with `PATCH /api/admin/items/{id}` `{ image_url }`; the ×
+  on its corner saves `null`. Audit actions `item.photo` / `item.photo_removed`. A "No photo" filter
+  and an "N of M items have a photo" count. Replaced files stay in Storage. The package photo
+  uploader (`ImageUpload`) now shrinks a photo over 5 MB, or in a type the upload refuses (HEIC,
+  where the browser can decode it), to a 2000 px JPEG instead of refusing it; GIFs are never
+  re-encoded.
+- **A package's picture** — one rule, in `PackageVisual`, everywhere a package is pictured (cards,
+  the package page, the assistant's pick, search, saved, the editor's card preview):
+  1. the package's own photo (`packages.image_url`);
+  2. else, **except gift packages** (`category === "occasional"`), its items' photos, once at least
+     `MIN_PICTURE_PHOTOS` (3) items in the size have one: a 2×2 collage with "+N more";
+  3. else the illustrated box (`PackageArt`).
+
+  `linePhotos()` (`package-utils.ts`) picks them **a heading at a time** — the first photographed
+  item under each heading, then the second under each — so a picture shows a grain, a protein and an
+  oil rather than four sacks of staples. Cards use the default size. The three core packages hold
+  the same items in different amounts, so their collages look alike: a photo of each packed box is
+  what tells them apart.
+- **Homepage hero** (the AI hero and the classic one): four item photos once four exist, else the
+  lineup art.
+- **"What's inside"** puts each item's photo (44 px, `ItemThumb` in `ItemPhotos.tsx`) beside its line
+  once any item in the size has one; an item without one keeps a faint leaf so the list stays
+  aligned. Tapping opens `PhotoViewer` (Escape, × or a tap outside closes it; focus goes back). The
+  item picker shows them too. Photos come from the active catalogue, priced or not (`itemPhotoMap`);
+  `/api/packages` returns that map as `photos` for cards built in the browser (the saved page).
 
 ### Shopping assistant (AI, migration 027)
 "Help me choose" (describe your home → one priced box), "Use my list" (typed or photographed market
@@ -1465,7 +1503,8 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `src/lib/packages.ts` / `src/lib/package-utils.ts` | Server package reads + purchase checks / client-safe helpers (pricing, grouping, cart lines) |
 | `src/lib/delivery-hub.ts` | Hub origin + server-side package delivery quote (Abuja radius) |
 | `src/lib/order-emails.ts` | Paid-order emails (customer + staff), sent once |
-| `src/components/packages/` | Storefront: cards, detail, art, sections, icons, styles, ItemPicker, CustomisationSummary |
+| `src/components/packages/` | Storefront: cards, detail, art, sections, icons, styles, ItemPicker, CustomisationSummary, ItemPhotos (line photos + the photo viewer) |
+| `src/lib/shrink-photo.ts` | Browser-only: shrink a photo to a JPEG before upload (item photos, package photos, list photos for the assistant) |
 | `src/lib/customisation.ts` / `src/lib/units.ts` | The one customisation pricing rule (swap pricing) / unit formatting and parsing — both client-safe |
 | `src/lib/catalogue.ts` / `src/lib/store-settings.ts` | Item catalogue reads (dual path) / the owner's switches (fail closed, 30 s cache) |
 | `src/lib/ai/` | The assistant: config, model, run, gate, ledger, catalogue context, choose, list, gift-note, pick |
@@ -1474,6 +1513,7 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `supabase/migrations/026_orders_server_writes.sql` | Customers can't write orders directly. **Deploy the code first, then apply** |
 | `supabase/migrations/027_customisation_and_assistant.sql` | Catalogue, links, snapshot column, switches, AI ledger. Additive — safe before the code |
 | `supabase/migrations/028_itemized_boxes.sql` | Links every live line to a priced item (milk/malt in 100 g, gift lines with quantities). Data only; apply with the repricing |
+| `supabase/migrations/029_item_photos.sql` | `catalogue_items.image_url` (https only). Additive and re-runnable; safe before or after the code |
 | `supabase/migrations/022_shop_image_outreach.sql` | Image-outreach send ledger — RLS enabled with no policies; one row per email actually sent. **Apply before deploying `/admin/outreach`** |
 
 ## Goals Folder Workflow

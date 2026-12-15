@@ -4,7 +4,7 @@
  * fallbacks. Prices come from the catalogue; changes go through the one pricing
  * rule; anything that can't be honoured is dropped and named, never guessed.
  */
-import { formatNaira, isPurchasable } from "@/lib/package-utils";
+import { formatNaira, isPurchasable, itemPhotoMap, packagePhotos } from "@/lib/package-utils";
 import { CUSTOMISATION_PROBLEM_TEXT, priceCustomisation, type CustomisationRequestLine } from "@/lib/customisation";
 import type { AssistantCatalogue, SizeRef } from "./catalogue-context";
 import { servesRange } from "./catalogue-context";
@@ -64,6 +64,7 @@ export function buildPick(
     name: pkg.name,
     category: pkg.category,
     imageUrl: pkg.imageUrl,
+    ...packagePhotos(pkg, option.id, itemPhotoMap(cat.items)),
     optionId: option.id,
     optionLabel: option.label,
     multiSize: pkg.options.length > 1,

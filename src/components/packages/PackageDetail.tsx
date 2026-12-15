@@ -3,7 +3,7 @@
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { CartItem, CatalogueItem, FoodPackage, PackageItem } from "@/types";
 import { useCart } from "@/hooks/useCart";
@@ -16,7 +16,10 @@ import {
   giftNoteAlwaysShown,
   isPurchasable,
   itemGroupsForOption,
+  packagePhotos,
   sizeParam,
+  type ItemPhoto,
+  type ItemPhotoMap,
 } from "@/lib/package-utils";
 import {
   CUSTOMISE_MAX_UNITS,
@@ -30,6 +33,7 @@ import { ASSISTANT_DRAFT_KEY, type AssistantDraft } from "@/lib/assistant-draft"
 import PackageVisual from "./PackageVisual";
 import SizeToggle from "./SizeToggle";
 import ItemPicker from "./ItemPicker";
+import { ItemThumb, PhotoViewer } from "./ItemPhotos";
 import {
   IconArrowRight,
   IconCalendar,
@@ -56,6 +60,7 @@ export default function PackageDetail({
   pkg,
   initialSize,
   catalogue,
+  itemPhotos = {},
   customisationEnabled,
   assistantOn = false,
   editLineId,
@@ -66,6 +71,8 @@ export default function PackageDetail({
   initialSize?: string;
   /** Priced, active items — what can be added, and what a linked line is worth. */
   catalogue: CatalogueItem[];
+  /** Photos of the active items, priced or not (migration 029). */
+  itemPhotos?: ItemPhotoMap;
   customisationEnabled: boolean;
   /** The shopping assistant is on (gift-note writer). */
   assistantOn?: boolean;
@@ -146,6 +153,15 @@ export default function PackageDetail({
   const lineCount = groups.reduce((sum, g) => sum + g.items.length, 0);
   const addedIds = Object.keys(wanted).filter((id) => !base.has(id) && (wanted[id] ?? 0) > 0);
   const saved = isInWishlist(pkg.id, "package");
+
+  // Item photos (migration 029): the picture follows the size shown, and every
+  // line gets a photo slot as soon as one item in the list has a photo.
+  const pictured = useMemo(() => packagePhotos(pkg, option?.id ?? null, itemPhotos), [pkg, option?.id, itemPhotos]);
+  const showThumbs = pictured.photos.length > 0 || addedIds.some((id) => Boolean(itemPhotos[id]));
+  const [viewing, setViewing] = useState<ItemPhoto | null>(null);
+  const closeViewer = useCallback(() => setViewing(null), []);
+  const thumbFor = (itemId: string | null, name: string) =>
+    showThumbs ? <ItemThumb photo={itemId ? itemPhotos[itemId] : undefined} name={name} onOpen={setViewing} /> : null;
 
   // A box suggested by the assistant, handed over through sessionStorage.
   useEffect(() => {
@@ -331,6 +347,7 @@ export default function PackageDetail({
     if (editing) {
       return (
         <li key={line.id} className="flex min-h-[52px] items-center gap-3 text-[15px]">
+          {thumbFor(itemId, line.itemName)}
           <div className="min-w-0 flex-1">
             <p className={removed ? "text-ink-muted line-through dark:text-ivory/45" : "text-ink-soft dark:text-ivory/85"}>
               {line.itemName}
@@ -396,8 +413,8 @@ export default function PackageDetail({
       );
     }
 
-    return (
-      <li key={line.id} className="flex items-baseline gap-3 text-[15px]">
+    const row = (
+      <>
         <span className={`min-w-0 ${removed ? "text-ink-muted line-through dark:text-ivory/45" : "text-ink-soft dark:text-ivory/85"}`}>
           {line.itemName}
         </span>
@@ -426,6 +443,18 @@ export default function PackageDetail({
             {removed ? "—" : formatNaira(now * unitPrice)}
           </span>
         )}
+      </>
+    );
+    // With photos, the photo sits beside the line, and the line keeps its own
+    // baseline row so the dotted leader still lines up with the text.
+    return showThumbs ? (
+      <li key={line.id} className="flex items-center gap-3">
+        {thumbFor(itemId, line.itemName)}
+        <div className="flex min-w-0 flex-1 items-baseline gap-3 text-[15px]">{row}</div>
+      </li>
+    ) : (
+      <li key={line.id} className="flex items-baseline gap-3 text-[15px]">
+        {row}
       </li>
     );
   };
@@ -457,7 +486,13 @@ export default function PackageDetail({
           {/* Picture */}
           <div className="md:sticky md:top-24 md:self-start">
             <div className="relative aspect-[4/3] overflow-hidden rounded-xl bg-ivory-200 ring-1 ring-forest/[0.06] dark:bg-forest-800 dark:bg-[radial-gradient(60%_70%_at_50%_45%,rgba(250,246,236,0.13),transparent_72%)] dark:ring-white/[0.06] md:aspect-[5/4]">
-              <PackageVisual pkg={pkg} priority sizes="(min-width: 768px) 50vw, 100vw" />
+              <PackageVisual
+                pkg={pkg}
+                photos={pictured.photos}
+                itemCount={pictured.itemCount}
+                priority
+                sizes="(min-width: 768px) 50vw, 100vw"
+              />
             </div>
             <div className="mt-4 hidden items-center gap-6 text-sm text-ink-muted dark:text-ivory/60 md:flex">
               <span className="inline-flex items-center gap-2">
@@ -748,6 +783,7 @@ export default function PackageDetail({
                       const unitPrice = item.priceNgn as number;
                       return editing ? (
                         <li key={id} className="flex min-h-[52px] items-center gap-3 text-[15px]">
+                          {thumbFor(id, item.name)}
                           <div className="min-w-0 flex-1">
                             <p className="text-ink-soft dark:text-ivory/85">{item.name}</p>
                             <p className="text-[12px] leading-snug tabular-nums text-ink-muted dark:text-ivory/55">
@@ -782,21 +818,24 @@ export default function PackageDetail({
                           </div>
                         </li>
                       ) : (
-                        <li key={id} className="flex items-baseline gap-3 text-[15px]">
-                          <span className="min-w-0 text-ink-soft dark:text-ivory/85">{item.name}</span>
-                          <span
-                            aria-hidden
-                            className="min-w-[1.5rem] flex-1 translate-y-[-3px] border-b border-dotted border-forest/25 dark:border-ivory/20"
-                          />
-                          <span className="shrink-0 font-medium tabular-nums text-gold-700 dark:text-gold">
-                            {formatUnits(units, item.unitLabel)}
-                          </span>
-                          <span
-                            title={`${formatNaira(unitPrice)} per ${perUnit(item.unitLabel)}`}
-                            className="w-[5.25rem] shrink-0 text-right tabular-nums text-ink-soft dark:text-ivory/80"
-                          >
-                            {formatNaira(units * unitPrice)}
-                          </span>
+                        <li key={id} className="flex items-center gap-3">
+                          {thumbFor(id, item.name)}
+                          <div className="flex min-w-0 flex-1 items-baseline gap-3 text-[15px]">
+                            <span className="min-w-0 text-ink-soft dark:text-ivory/85">{item.name}</span>
+                            <span
+                              aria-hidden
+                              className="min-w-[1.5rem] flex-1 translate-y-[-3px] border-b border-dotted border-forest/25 dark:border-ivory/20"
+                            />
+                            <span className="shrink-0 font-medium tabular-nums text-gold-700 dark:text-gold">
+                              {formatUnits(units, item.unitLabel)}
+                            </span>
+                            <span
+                              title={`${formatNaira(unitPrice)} per ${perUnit(item.unitLabel)}`}
+                              className="w-[5.25rem] shrink-0 text-right tabular-nums text-ink-soft dark:text-ivory/80"
+                            >
+                              {formatNaira(units * unitPrice)}
+                            </span>
+                          </div>
                         </li>
                       );
                     })}
@@ -855,6 +894,8 @@ export default function PackageDetail({
           {addButton("shrink-0 px-5")}
         </div>
       </div>
+
+      {viewing && <PhotoViewer photo={viewing} onClose={closeViewer} />}
     </>
   );
 }

@@ -24,6 +24,8 @@ export function mapCatalogueItem(row: any): CatalogueItem {
     isAddable: row.is_addable !== false,
     isActive: row.is_active !== false,
     sortOrder: Number(row.sort_order) || 0,
+    // Absent until migration 029 is applied — no photo, never an error.
+    imageUrl: typeof row.image_url === "string" && row.image_url ? row.image_url : null,
   };
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */

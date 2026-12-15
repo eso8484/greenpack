@@ -82,7 +82,12 @@ export default function PickCard({
     <article className="overflow-hidden rounded-xl bg-white ring-1 ring-forest/10 dark:bg-forest-900 dark:ring-white/10">
       <div className="flex gap-4 p-4">
         <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-lg bg-ivory-200 dark:bg-forest-800">
-          <PackageVisual pkg={{ name: pick.name, category: pick.category, occasion: null, imageUrl: pick.imageUrl }} sizes="96px" />
+          <PackageVisual
+            pkg={{ name: pick.name, category: pick.category, occasion: null, imageUrl: pick.imageUrl }}
+            photos={pick.photos}
+            itemCount={pick.itemCount}
+            sizes="96px"
+          />
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-gold-700 dark:text-gold">Our suggestion</p>

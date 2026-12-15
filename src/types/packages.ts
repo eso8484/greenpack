@@ -75,6 +75,12 @@ export interface CatalogueItem {
   isAddable: boolean;
   isActive: boolean;
   sortOrder: number;
+  /**
+   * A photo of the item (migration 029), uploaded in /admin/items. `null` = no
+   * photo yet. Shown beside the item in "What's inside", and used to picture a
+   * package that has no photo of its own (`PackageVisual`).
+   */
+  imageUrl: string | null;
 }
 
 /** One changed item in a customised box. `from` 0 = added; `to` 0 = taken out. */

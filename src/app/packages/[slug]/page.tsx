@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getPublicPackageBySlug } from "@/lib/packages";
-import { startingPrice, formatNaira } from "@/lib/package-utils";
+import { startingPrice, formatNaira, itemPhotoMap } from "@/lib/package-utils";
 import { readCatalogue } from "@/lib/catalogue";
 import { isChangeable } from "@/lib/customisation";
 import { getStoreSettings } from "@/lib/store-settings";
@@ -54,6 +54,7 @@ export default async function PackagePage({ params, searchParams }: Params) {
       pkg={pkg}
       initialSize={typeof size === "string" ? size : undefined}
       catalogue={pricedItems}
+      itemPhotos={itemPhotoMap(catalogue.items)}
       customisationEnabled={settings.customisationEnabled && pricedItems.length > 0}
       assistantOn={assistantOn}
       editLineId={typeof edit === "string" ? edit : undefined}

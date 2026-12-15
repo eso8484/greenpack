@@ -9,8 +9,8 @@ type Params = { params: Promise<{ id: string }> };
 
 /**
  * PATCH /api/admin/items/{id} — change an item's name, unit, price, heading,
- * other names, or whether customers can add it. Items are switched off, never
- * deleted: past orders and package lines keep pointing at them.
+ * other names, photo, or whether customers can add it. Items are switched off,
+ * never deleted: past orders and package lines keep pointing at them.
  */
 export async function PATCH(request: Request, { params }: Params) {
   const auth = await requireAdmin();
@@ -54,7 +54,11 @@ export async function PATCH(request: Request, { params }: Params) {
         ? changes.is_active
           ? "item.show"
           : "item.hide"
-        : "item.update";
+        : "image_url" in changes && changes.image_url !== before.image_url
+          ? changes.image_url
+            ? "item.photo"
+            : "item.photo_removed"
+          : "item.update";
   await writeAudit({ actorId: auth.userId, action, entityType: "catalogue_item", entityId: id, before, after: data });
   return NextResponse.json({ success: true, data: mapCatalogueItem(data) });
 }

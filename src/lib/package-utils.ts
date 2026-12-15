@@ -7,6 +7,7 @@
  */
 import type {
   CartItem,
+  CatalogueItem,
   FoodPackage,
   PackageCategory,
   PackageCustomisation,
@@ -89,11 +90,16 @@ export function itemGroupsForOption(
   pkg: FoodPackage,
   optionId: string | null
 ): PackageItemGroup[] {
-  const lines = pkg.items
-    .filter((item) => item.optionId === null || item.optionId === optionId)
-    .sort((a, b) => a.sortOrder - b.sortOrder);
+  return groupByHeading(pkg.items.filter((item) => item.optionId === null || item.optionId === optionId));
+}
 
-  const byGroup = new Map<string, PackageItem[]>();
+/** Lines under their headings, in line order, headings in `PACKAGE_GROUP_ORDER`. */
+function groupByHeading<T extends Pick<PackageItem, "groupLabel" | "sortOrder">>(
+  unsorted: T[]
+): { label: string; items: T[] }[] {
+  const lines = [...unsorted].sort((a, b) => a.sortOrder - b.sortOrder);
+
+  const byGroup = new Map<string, T[]>();
   for (const line of lines) {
     const label = line.groupLabel?.trim() || "What's inside";
     const bucket = byGroup.get(label);
@@ -136,17 +142,90 @@ export function occasionalPackages(packages: FoodPackage[]): FoodPackage[] {
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
+// ── Item photos (migration 029) ─────────────────────────────────────────────
+
+/** One item's photo, with the name its alt text and caption use. */
+export interface ItemPhoto {
+  url: string;
+  name: string;
+}
+
+/** Catalogue item id → its photo, for every item that has one. */
+export type ItemPhotoMap = Record<string, ItemPhoto>;
+
+export function itemPhotoMap(items: CatalogueItem[]): ItemPhotoMap {
+  const map: ItemPhotoMap = {};
+  for (const item of items) if (item.imageUrl) map[item.id] = { url: item.imageUrl, name: item.name };
+  return map;
+}
+
+/**
+ * The fewest item photos that picture a package. With fewer, one or two items
+ * would stand for a box of twenty-odd, so the illustrated box stays.
+ */
+export const MIN_PICTURE_PHOTOS = 3;
+
+/** The most item photos a package picture shows. */
+export const PICTURE_PHOTOS = 4;
+
+/**
+ * Photos of what a list of lines holds, one per item, a heading at a time: the
+ * first photographed item under each heading, then the second under each, and
+ * so on. So a picture shows a grain, a protein, an oil and a vegetable rather
+ * than four sacks of staples (every package starts with the same staples).
+ */
+export function linePhotos(
+  lines: Pick<PackageItem, "groupLabel" | "sortOrder" | "catalogueItemId">[],
+  photos: ItemPhotoMap,
+  limit = PICTURE_PHOTOS
+): ItemPhoto[] {
+  const seen = new Set<string>();
+  const queues = groupByHeading(lines).map((group) =>
+    group.items.flatMap((line) => {
+      const id = line.catalogueItemId;
+      if (!id || seen.has(id) || !photos[id]) return [];
+      seen.add(id);
+      return [photos[id]];
+    })
+  );
+  const shown: ItemPhoto[] = [];
+  for (let round = 0; shown.length < limit && queues.some((queue) => round < queue.length); round++) {
+    for (const queue of queues) if (shown.length < limit && round < queue.length) shown.push(queue[round]);
+  }
+  return shown;
+}
+
+/**
+ * Photos of what one size of a package holds (`linePhotos`), and how many
+ * lines that size lists (for the picture's "+N more").
+ */
+export function packagePhotos(
+  pkg: FoodPackage,
+  optionId: string | null,
+  photos: ItemPhotoMap,
+  limit = PICTURE_PHOTOS
+): { photos: ItemPhoto[]; itemCount: number } {
+  const lines = pkg.items.filter((item) => item.optionId === null || item.optionId === optionId);
+  return { photos: linePhotos(lines, photos, limit), itemCount: lines.length };
+}
+
 /**
  * What a card needs — no item list, no description. Cards are rendered for
  * every package on every listing, so this keeps ~150 item rows out of the
- * page's serialized props.
+ * page's serialized props. `photos` are a few photos of what the default size
+ * holds (empty until the owner photographs the items); `PackageVisual` decides
+ * whether they picture the package.
  */
-export type CardPackage = Omit<FoodPackage, "items" | "description" | "deliveryNote" | "bestBeforeNote">;
+export type CardPackage = Omit<FoodPackage, "items" | "description" | "deliveryNote" | "bestBeforeNote"> & {
+  photos: ItemPhoto[];
+  itemCount: number;
+};
 
-export function toCardPackage(pkg: FoodPackage): CardPackage {
+export function toCardPackage(pkg: FoodPackage, photos: ItemPhotoMap = {}): CardPackage {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { items, description, deliveryNote, bestBeforeNote, ...card } = pkg;
-  return card;
+  const option = pkg.options.find((o) => o.isDefault) ?? [...pkg.options].sort((a, b) => a.sortOrder - b.sortOrder)[0];
+  return { ...card, ...packagePhotos(pkg, option?.id ?? null, photos) };
 }
 
 /** `?size=` value for an option — its label, kebab-cased ("single", "student"). */

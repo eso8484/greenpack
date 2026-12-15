@@ -5,7 +5,8 @@ import dynamic from "next/dynamic";
 import { isFoodstuffOnly } from "@/lib/storefront-mode";
 import { getPublicPackages } from "@/lib/packages";
 import { searchPackages } from "@/lib/package-search";
-import { toCardPackage } from "@/lib/package-utils";
+import { itemPhotoMap, toCardPackage } from "@/lib/package-utils";
+import { readCatalogue } from "@/lib/catalogue";
 import PackageCard from "@/components/packages/PackageCard";
 import { btnPrimary, eyebrow } from "@/components/packages/styles";
 
@@ -35,6 +36,7 @@ export default async function SearchPage({
   const raw = (await searchParams).q;
   const query = (Array.isArray(raw) ? raw[0] : raw ?? "").trim().slice(0, 80);
   const hits = query ? searchPackages(await getPublicPackages(), query) : [];
+  const photos = hits.length > 0 ? itemPhotoMap((await readCatalogue()).items) : {};
   const foodstuffOnly = isFoodstuffOnly();
 
   return (
@@ -78,7 +80,7 @@ export default async function SearchPage({
         <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-3 md:gap-6">
           {hits.map((hit) => (
             <div key={hit.pkg.id} className="flex flex-col gap-2">
-              <PackageCard pkg={toCardPackage(hit.pkg)} />
+              <PackageCard pkg={toCardPackage(hit.pkg, photos)} />
               {hit.matchedItems.length > 0 && (
                 <p className="px-1 text-xs leading-relaxed text-ink-muted dark:text-ivory/60">
                   <span className="font-semibold text-forest dark:text-ivory">Inside: </span>
