@@ -22,7 +22,8 @@ import { createHmac } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { clientIp } from "@/lib/rate-limit";
 
-export type AiTask = "choose" | "list" | "gift_note";
+/** "voice" = a recording turned into words; "speak" = a reply read aloud (migration 030). */
+export type AiTask = "choose" | "list" | "gift_note" | "voice" | "speak";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

@@ -18,6 +18,8 @@ interface Figures {
   choose: TaskFigures;
   list: TaskFigures;
   giftNote: TaskFigures;
+  /** Absent from a server deployed before voice. */
+  voice?: TaskFigures & { spoken: number; seconds: number; languages: Record<string, number> };
   tokens: { input: number; output: number };
   notStocked: { name: string; count: number }[];
   recommended: { slug: string; count: number }[];
@@ -28,6 +30,7 @@ interface Settings {
   assistantConfigured: boolean;
   model: { provider: string; text: string; vision: string } | null;
   limits: { perPersonPerDay: number; storePerDay: number } | null;
+  voice?: { provider: string; storePerDay: number } | null;
 }
 
 const pct = (part: number, whole: number) => (whole ? `${Math.round((part / whole) * 100)}%` : "—");
@@ -82,8 +85,8 @@ export default function AdminAssistantPage() {
     <div className="mx-auto max-w-5xl px-4 py-8">
       <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Shopping assistant</h1>
       <p className="mt-1 max-w-3xl text-sm text-gray-600 dark:text-gray-400">
-        &ldquo;Help me choose&rdquo;, &ldquo;Use my list&rdquo; and the gift-note writer. The assistant only recommends real
-        packages, and every price a shopper sees comes from the store, never from the AI.
+        &ldquo;Help me choose&rdquo; (typed or spoken), &ldquo;Use my list&rdquo; and the gift-note writer. The assistant only
+        recommends real packages, and every price a shopper sees comes from the store, never from the AI.
       </p>
 
       {settings && (
@@ -101,6 +104,11 @@ export default function AdminAssistantPage() {
             </div>
             <Switch checked={settings.assistantEnabled} onChange={flip} label="Offer the assistant to shoppers" />
           </div>
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            {settings.voice
+              ? `Voice: on, through ${settings.voice.provider} — shoppers can say what they need in English, Pidgin, Hausa, Yorùbá or Igbo, and hear the answer. Up to ${settings.voice.storePerDay} voice requests a day for the whole store.`
+              : "Voice: off. To let shoppers speak to the assistant, add SPITCH_API_KEY (from spitch.app) to the site's environment variables in Vercel, then redeploy."}
+          </p>
           {settings.model ? (
             <p className="text-xs text-gray-500 dark:text-gray-400">
               Model: {settings.model.text} via {settings.model.provider}
@@ -171,6 +179,34 @@ export default function AdminAssistantPage() {
               </div>
             ))}
           </div>
+
+          {figures.voice && (figures.voice.asked > 0 || settings?.voice) && (
+            <div className="mt-4 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
+              <p className="text-sm font-semibold text-gray-900 dark:text-white">Voice</p>
+              <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
+                <div>
+                  <dt className="text-xs text-gray-500">Spoken questions</dt>
+                  <dd className="text-2xl font-bold tabular-nums text-gray-900 dark:text-white">{figures.voice.asked}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-gray-500">Answers read out</dt>
+                  <dd className="text-2xl font-bold tabular-nums text-gray-900 dark:text-white">{figures.voice.spoken}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-gray-500">Minutes heard</dt>
+                  <dd className="text-2xl font-bold tabular-nums text-gray-900 dark:text-white">
+                    {(figures.voice.seconds / 60).toFixed(1)}
+                  </dd>
+                </div>
+              </dl>
+              <p className="mt-3 text-xs text-gray-500 dark:text-gray-400">
+                English or Pidgin {figures.voice.languages.en ?? 0} · Hausa {figures.voice.languages.ha ?? 0} · Yorùbá{" "}
+                {figures.voice.languages.yo ?? 0} · Igbo {figures.voice.languages.ig ?? 0}
+                {` · ${figures.voice.errors} not understood`}
+                {figures.voice.medianMs ? ` · ${(figures.voice.medianMs / 1000).toFixed(1)} s typical` : ""}
+              </p>
+            </div>
+          )}
 
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">

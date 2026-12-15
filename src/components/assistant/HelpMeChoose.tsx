@@ -2,12 +2,16 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { ChatTurn, ChooseResponse, ListMatchResponse } from "@/lib/ai/types";
+import type { ChatTurn, ChooseResponse, ListMatchResponse, VoiceResponse } from "@/lib/ai/types";
+import type { VoiceLanguage } from "@/lib/ai/voice-languages";
 import PickCard from "./PickCard";
+import VoiceRecorder, { Heard, SpokenReply, savedVoiceLanguage, saveVoiceLanguage } from "./VoiceRecorder";
+import { useCanRecordVoice } from "./use-can-record-voice";
 import {
   IconCamera,
   IconClose,
   IconList,
+  IconMic,
   IconMinus,
   IconPlus,
   IconSparkle,
@@ -34,15 +38,18 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
 
 /**
  * "Help me choose" — the shopping assistant, in one dialog with two ways in:
- * describe your home in a few taps and your own words, or bring the list you
- * already wrote (typed, or a photo). Both end in one priced box you can add to
- * the cart or open to look over. Bottom sheet on phones, centred on desktop.
+ * describe your home in a few taps, your own words or your voice, or bring the
+ * list you already wrote (typed, or a photo). Both end in one priced box you
+ * can add to the cart or open to look over. Bottom sheet on phones, centred on
+ * desktop.
  */
 export default function HelpMeChoose({
   open,
   initialTab = "describe",
   initialPrompt,
   initialPhoto,
+  voice = false,
+  startWithVoice = false,
   occasions,
   onClose,
 }: {
@@ -52,6 +59,10 @@ export default function HelpMeChoose({
   initialPrompt?: string;
   /** Opened from "Snap your list": read this photo straight away. */
   initialPhoto?: File;
+  /** Voice is on (the server says so): the shopper can speak instead of typing. */
+  voice?: boolean;
+  /** Opened from "Say it": start on the microphone. */
+  startWithVoice?: boolean;
   occasions: string[];
   onClose: () => void;
 }) {
@@ -163,7 +174,13 @@ export default function HelpMeChoose({
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 md:px-6">
           <div role="tabpanel" id={`${titleId}-panel-describe`} aria-labelledby={`${titleId}-tab-describe`} hidden={tab !== "describe"}>
-            <DescribePanel occasions={occasions} initialPrompt={initialPrompt} onDone={onClose} />
+            <DescribePanel
+              occasions={occasions}
+              initialPrompt={initialPrompt}
+              voice={voice}
+              startWithVoice={startWithVoice}
+              onDone={onClose}
+            />
           </div>
           <div role="tabpanel" id={`${titleId}-panel-list`} aria-labelledby={`${titleId}-tab-list`} hidden={tab !== "list"}>
             <ListPanel initialPhoto={initialPhoto} onDone={onClose} />
@@ -294,10 +311,14 @@ function Thinking({ steps }: { steps: string[] }) {
 function DescribePanel({
   occasions,
   initialPrompt,
+  voice,
+  startWithVoice,
   onDone,
 }: {
   occasions: string[];
   initialPrompt?: string;
+  voice: boolean;
+  startWithVoice: boolean;
   onDone: () => void;
 }) {
   const [who, setWho] = useState<Who | null>(null);
@@ -316,8 +337,25 @@ function DescribePanel({
   /** A reply on its way to the assistant, shown while it thinks. */
   const [pending, setPending] = useState<string | null>(null);
 
+  // Voice: the shopper can speak instead of typing (when the server and the browser both can).
+  const canSpeak = useCanRecordVoice() && voice;
+  const [voiceMode, setVoiceMode] = useState(startWithVoice);
+  const [language, setLanguage] = useState<VoiceLanguage>(savedVoiceLanguage);
+  /** The first message, when it was spoken. */
+  const [openingHeard, setOpeningHeard] = useState<VoiceResponse | null>(null);
+  /** Spoken follow-ups, keyed by the text the assistant was sent. */
+  const [heardTurns, setHeardTurns] = useState<Record<string, VoiceResponse>>({});
+  /** The language the current answer should be read out in; null when the question was typed. */
+  const [answerVoice, setAnswerVoice] = useState<VoiceLanguage | null>(null);
+  const [replyByVoice, setReplyByVoice] = useState(false);
+
+  const chooseLanguage = (next: VoiceLanguage) => {
+    setLanguage(next);
+    saveVoiceLanguage(next);
+  };
+
   // Every state change in here comes after the network call, so starting it from an effect is safe.
-  const request = async (nextHistory: ChatTurn[], notesText: string): Promise<boolean> => {
+  const request = async (nextHistory: ChatTurn[], notesText: string, spokenIn: VoiceLanguage | null = null): Promise<boolean> => {
     try {
       const data = await postJson<ChooseResponse>("/api/assistant/choose", {
         who,
@@ -327,9 +365,11 @@ function DescribePanel({
         budget: Number(budget.replace(/[^\d]/g, "")) || null,
         notes: notesText,
         history: nextHistory,
+        channel: spokenIn ? "voice" : "text",
       });
       setResult(data);
       setHistory(nextHistory);
+      setAnswerVoice(spokenIn);
       return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
@@ -363,25 +403,39 @@ function DescribePanel({
 
   const begin = () => {
     setOpening(openingLine());
+    setOpeningHeard(null);
     setBusy(true);
     setError(null);
     void request([], notes);
   };
 
-  const followUp = () => {
-    const text = answer.trim();
+  /** The shopper spoke their first message: ask with the English (or their own words, for English and Pidgin). */
+  const askHeard = (heard: VoiceResponse) => {
+    const words = heard.english ?? heard.heard;
+    setOpening(heard.heard);
+    setOpeningHeard(heard);
+    setNotes(words);
+    setBusy(true);
+    setError(null);
+    void request([], words, heard.language);
+  };
+
+  const followUp = (spoken?: VoiceResponse) => {
+    const text = spoken ? (spoken.english ?? spoken.heard) : answer.trim();
     if (!result || !text || busy) return;
+    if (spoken) setHeardTurns((turns) => ({ ...turns, [text]: spoken }));
     const turns: ChatTurn[] = [
       ...history,
       { role: "assistant" as const, text: [result.reply, result.followUp].filter(Boolean).join(" ") },
       { role: "user" as const, text },
     ].slice(-8);
-    setAnswer("");
+    if (!spoken) setAnswer("");
+    setReplyByVoice(false);
     setPending(text);
     setBusy(true);
     setError(null);
-    void request(turns, notes).then((ok) => {
-      if (!ok) setAnswer(text);
+    void request(turns, notes, spoken ? spoken.language : null).then((ok) => {
+      if (!ok && !spoken) setAnswer(text);
     });
   };
 
@@ -389,8 +443,15 @@ function DescribePanel({
     setResult(null);
     setHistory([]);
     setOpening(null);
+    setOpeningHeard(null);
+    setHeardTurns({});
+    setAnswerVoice(null);
+    setReplyByVoice(false);
     setError(null);
   };
+
+  /** A user message: their own words, with the mic and the English when it was spoken. */
+  const said = (text: string, heard?: VoiceResponse | null) => (heard ? <Heard heard={heard} /> : text);
 
   const choices: { key: Who; title: string; hint: string }[] = [
     { key: "student", title: "For me — I'm a student", hint: "Living alone or sharing" },
@@ -402,10 +463,10 @@ function DescribePanel({
   if (opening !== null && (busy || result)) {
     return (
       <div className="space-y-4">
-        <UserBubble>{opening}</UserBubble>
+        <UserBubble>{said(opening, openingHeard)}</UserBubble>
         {history.map((turn, i) =>
           turn.role === "user" ? (
-            <UserBubble key={i}>{turn.text}</UserBubble>
+            <UserBubble key={i}>{said(turn.text, heardTurns[turn.text])}</UserBubble>
           ) : (
             <AiBubble key={i}>
               <p>{turn.text}</p>
@@ -417,40 +478,64 @@ function DescribePanel({
             <AiBubble>
               <p>{result.reply}</p>
               {result.followUp && <p className="mt-2 font-medium text-forest dark:text-ivory">{result.followUp}</p>}
+              {answerVoice && result.speech && (
+                <SpokenReply key={result.speech.token} speech={result.speech} language={answerVoice} />
+              )}
             </AiBubble>
             {result.pick && <PickCard pick={result.pick} requestId={result.requestId} onDone={onDone} />}
           </div>
         )}
-        {pending && <UserBubble>{pending}</UserBubble>}
+        {pending && <UserBubble>{said(pending, heardTurns[pending])}</UserBubble>}
         {busy && <Thinking steps={DESCRIBE_STEPS} />}
 
         {result && !busy && (
           <>
-            <div className="rounded-xl bg-white p-3 ring-1 ring-forest/10 dark:bg-forest-900 dark:ring-white/10">
-              <label htmlFor="assistant-reply" className="mb-1.5 block text-sm font-semibold text-forest dark:text-ivory">
-                {result.followUp ? "Your answer" : "Want to change something?"}
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="assistant-reply"
-                  value={answer}
-                  onChange={(e) => setAnswer(e.target.value.slice(0, 600))}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      followUp();
-                    }
-                  }}
-                  enterKeyHint="send"
-                  placeholder={result.followUp ? "Type your answer" : "e.g. Make it cheaper, or no fish please"}
-                  className={inputBase}
-                />
-                <button type="button" onClick={followUp} disabled={!answer.trim()} className={`${btnPrimary} shrink-0 px-5`}>
-                  Send
-                </button>
+            {replyByVoice && canSpeak ? (
+              <VoiceRecorder
+                variant="inline"
+                language={language}
+                onLanguageChange={chooseLanguage}
+                onHeard={(heard) => followUp(heard)}
+                onCancel={() => setReplyByVoice(false)}
+              />
+            ) : (
+              <div className="rounded-xl bg-white p-3 ring-1 ring-forest/10 dark:bg-forest-900 dark:ring-white/10">
+                <label htmlFor="assistant-reply" className="mb-1.5 block text-sm font-semibold text-forest dark:text-ivory">
+                  {result.followUp ? "Your answer" : "Want to change something?"}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="assistant-reply"
+                    value={answer}
+                    onChange={(e) => setAnswer(e.target.value.slice(0, 600))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        followUp();
+                      }
+                    }}
+                    enterKeyHint="send"
+                    placeholder={result.followUp ? "Type your answer" : "e.g. Make it cheaper, or no fish please"}
+                    className={inputBase}
+                  />
+                  {canSpeak && (
+                    <button
+                      type="button"
+                      onClick={() => setReplyByVoice(true)}
+                      aria-label="Answer by voice"
+                      className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-forest ring-1 ring-forest/15 transition-colors hover:bg-forest/[0.06] dark:text-ivory dark:ring-white/15 dark:hover:bg-white/[0.06]"
+                    >
+                      <IconMic className="h-5 w-5" />
+                    </button>
+                  )}
+                  <button type="button" onClick={() => followUp()} disabled={!answer.trim()} className={`${btnPrimary} shrink-0 px-5`}>
+                    Send
+                  </button>
+                </div>
+                {error && <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-300">{error}</p>}
               </div>
-              {error && <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-300">{error}</p>}
-            </div>
+            )}
+
 
             <button
               type="button"
@@ -465,8 +550,46 @@ function DescribePanel({
     );
   }
 
+  if (voiceMode && canSpeak) {
+    return (
+      <div className="space-y-5">
+        <VoiceRecorder language={language} onLanguageChange={chooseLanguage} onHeard={askHeard} />
+        {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-200">{error}</p>}
+        <p className="text-center">
+          <button
+            type="button"
+            onClick={() => setVoiceMode(false)}
+            className="min-h-[44px] text-sm font-medium text-ink-muted underline-offset-4 hover:text-forest hover:underline dark:text-ivory/60"
+          >
+            Rather type? Answer a few questions instead
+          </button>
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
+      {canSpeak && (
+        <button
+          type="button"
+          onClick={() => {
+            setError(null);
+            setVoiceMode(true);
+          }}
+          className="flex min-h-[52px] w-full items-center gap-3 rounded-xl bg-forest/[0.05] px-4 text-left text-sm font-semibold text-forest ring-1 ring-forest/10 transition-colors hover:bg-forest/[0.09] dark:bg-white/[0.05] dark:text-ivory dark:ring-white/10"
+        >
+          <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-forest text-gold dark:bg-ivory dark:text-forest-950">
+            <IconMic className="h-4 w-4" />
+          </span>
+          <span>
+            Say it instead
+            <span className="block text-xs font-normal text-ink-muted dark:text-ivory/60">
+              In English, Pidgin, Hausa, Yorùbá or Igbo
+            </span>
+          </span>
+        </button>
+      )}
       <fieldset>
         <legend className="mb-3 text-sm font-semibold text-forest dark:text-ivory">Who is it for?</legend>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">

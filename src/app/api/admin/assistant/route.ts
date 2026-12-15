@@ -28,14 +28,14 @@ export async function GET(request: Request) {
 
   type Row = {
     id: string;
-    task: "choose" | "list" | "gift_note";
+    task: "choose" | "list" | "gift_note" | "voice" | "speak";
     ok: boolean;
     used_fallback: boolean;
     error_code: string | null;
     input_tokens: number | null;
     output_tokens: number | null;
     latency_ms: number | null;
-    result: { notStocked?: string[]; package?: string | null } | null;
+    result: { notStocked?: string[]; package?: string | null; seconds?: number; language?: string } | null;
     accepted_at: string | null;
   };
   const list = (rows ?? []) as Row[];
@@ -81,6 +81,16 @@ export async function GET(request: Request) {
       choose: byTask("choose"),
       list: byTask("list"),
       giftNote: byTask("gift_note"),
+      voice: {
+        ...byTask("voice"),
+        spoken: list.filter((r) => r.task === "speak" && r.ok).length,
+        seconds: Math.round(
+          list.filter((r) => r.task === "voice").reduce((s, r) => s + (typeof r.result?.seconds === "number" ? r.result.seconds : 0), 0)
+        ),
+        languages: Object.fromEntries(
+          ["en", "ha", "yo", "ig"].map((code) => [code, list.filter((r) => r.task === "voice" && r.result?.language === code).length])
+        ),
+      },
       tokens: {
         input: list.reduce((s, r) => s + (r.input_tokens ?? 0), 0),
         output: list.reduce((s, r) => s + (r.output_tokens ?? 0), 0),

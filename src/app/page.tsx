@@ -7,6 +7,7 @@ import { AssistantHomeHero, CoreRow, HomeHero, TrustStrip } from "@/components/p
 import OccasionRow from "@/components/packages/OccasionRow";
 import HeroAssistant from "@/components/assistant/HeroAssistant";
 import { assistantAvailable } from "@/lib/ai/config";
+import { speechConfig } from "@/lib/ai/speech";
 
 // Lazy, so the marketplace homepage's client components (its hero carousel,
 // category rail, shop tiles — and the category and shop data they carry) are
@@ -38,11 +39,17 @@ export default async function Home() {
   const occasionNames = occasions.map((o) => o.occasion).filter((o): o is string => Boolean(o));
   // The hero's photos: what the everyday packages hold, one photo per item.
   const heroPhotos = [...new Map(core.flatMap((c) => c.photos).map((p) => [p.url, p])).values()].slice(0, PICTURE_PHOTOS);
+  // Voice feeds the assistant: it needs the assistant on, and a speech key.
+  const voiceOn = assistantOn && speechConfig() !== null;
 
   return (
     <>
       {assistantOn && packages.length > 0 ? (
-        <AssistantHomeHero assistant={<HeroAssistant occasions={occasionNames} />} photos={heroPhotos} />
+        <AssistantHomeHero
+          assistant={<HeroAssistant occasions={occasionNames} voice={voiceOn} />}
+          photos={heroPhotos}
+          voice={voiceOn}
+        />
       ) : (
         <HomeHero photos={heroPhotos} />
       )}

@@ -9,6 +9,8 @@ import type { NextConfig } from "next";
  *   - Self-hosted fonts                  → style-src + font-src ('self')
  *   - Nominatim/Google geocoding         → connect-src
  *   - placehold.co + remote shop images  → img-src https:
+ *   - the assistant's spoken replies     → media-src blob: (the MP3 arrives as
+ *                                          data from our own API and plays from memory)
  *
  * `script-src` keeps 'unsafe-inline'/'unsafe-eval' because Next.js injects an
  * inline bootstrap and the dev runtime uses eval; tightening this to nonces is
@@ -21,6 +23,7 @@ const CSP = [
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
   "img-src 'self' data: blob: https:",
+  "media-src 'self' blob:",
   "connect-src 'self' https://*.supabase.co https://*.supabase.in wss://*.supabase.co https://nominatim.openstreetmap.org https://maps.googleapis.com",
   "frame-src 'self' https://www.google.com https://maps.google.com https://checkout.flutterwave.com",
   "form-action 'self' https://checkout.flutterwave.com",
@@ -43,10 +46,12 @@ const securityHeaders = [
   // Drop legacy cross-domain policy surface.
   { key: "X-Permitted-Cross-Domain-Policies", value: "none" },
   // Least-privilege browser features. Geolocation is allowed (self) because the
-  // vendor/courier/customer location pickers use it; everything else is denied.
+  // vendor/courier/customer location pickers use it, and the microphone (self)
+  // because shoppers can speak to the assistant ("Say it"); never for a frame
+  // from another site. Everything else is denied.
   {
     key: "Permissions-Policy",
-    value: "camera=(), microphone=(), payment=(), usb=(), geolocation=(self), interest-cohort=()",
+    value: "camera=(), microphone=(self), payment=(), usb=(), geolocation=(self), interest-cohort=()",
   },
 ];
 

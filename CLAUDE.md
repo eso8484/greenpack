@@ -156,6 +156,7 @@ supabase/
   └── 027_customisation_and_assistant.sql          # catalogue_items (unpriced seed), package_items links, order snapshot, store_settings, ai_requests (applied in prod)
   └── 028_itemized_boxes.sql                       # every live line linked (milk/malt per 100 g, gift lines with quantities) — apply WITH the repricing
   └── 029_item_photos.sql                          # catalogue_items.image_url (https only) — item photos (applied in prod)
+  └── 030_voice.sql                                # ai_requests.task allows 'voice' and 'speak' (applied in prod)
 ```
 
 `src/lib/vendor-identity.ts` — the one home for the split vendor/customer identity rule (see
@@ -422,7 +423,8 @@ and the illustrated boxes should give way to photos of the food — except on th
 
 ### Shopping assistant (AI, migration 027)
 "Help me choose" (describe your home → one priced box), "Use my list" (typed or photographed market
-list → the package that covers most of it, topped up), gift-note writer. Owner switch
+list → the package that covers most of it, topped up), gift-note writer, and voice (say it in
+English, Pidgin, Hausa, Yorùbá or Igbo; see **Voice ordering** below). Owner switch
 `store_settings.assistant_enabled` (**off** by default) on `/admin/assistant`; **available only when that
 switch is on AND a model is configured** (`assistantState()` in `src/lib/ai/config.ts`) — otherwise
 the launchers don't render and `/api/assistant/*` answer 404.
@@ -439,8 +441,8 @@ the cap the rule-based answers step in.
 **The AI is the homepage's hero** (the owner's call, 2026-12-14: the assistant is the platform's core
 feature and was too easy to miss as the hero's third button). `AssistantHomeHero`
 (`StorefrontSections.tsx`) says so in the headline, and its ask box, `HeroAssistant`, takes the
-shopper's own words, a photo of a market list ("Snap your list"), or a tap on an example (Pidgin
-included). Each opens `HelpMeChoose` already working: `initialPrompt` asks the choose route
+shopper's own words, a photo of a market list ("Snap your list"), a tap on an example (Pidgin
+included), or, while voice is on, their voice ("Say it"). Each opens `HelpMeChoose` already working: `initialPrompt` asks the choose route
 with `who`/`people` "not said", `initialPhoto` reads the photo, and the dialog shows the exchange as a
 conversation with a *thinking* step, because a free model's 10 seconds behind a bare spinner reads as
 broken. An empty ask opens the guided questions. The dialog's code still loads only on first use
@@ -470,6 +472,59 @@ broken. An empty ask opens the guided questions. The dialog's code still loads o
   live server. Run it before changing the model or a prompt. 2026-12-10 baseline: 9/9 on the free
   `nvidia/nemotron-3.5-super-vl:free` (median 10 s; free models are slow and rate-limited — production
   needs a paid model). 2026-12-14, live through the `greenpack-shop` combo: 9/9, median 9.5 s.
+
+### Voice ordering (Spitch, migration 030)
+Built on 2026-12-15, the first idea from the AI proposal: a shopper **says** what they need, in
+English or Pidgin, Hausa, Yorùbá or Igbo, and hears the answer back in the same language. **Not live
+yet**: the code and migration 030 are in production, but no `SPITCH_API_KEY` is set, so nothing
+shows. Voice is **available only
+when the assistant is AND `SPITCH_API_KEY` is set** (`speechConfig()` / `voiceAvailable()` in
+`src/lib/ai/speech.ts`); without the key no "Say it" renders and `/api/assistant/voice` and `/speak`
+answer 404.
+
+- **Provider: Spitch** (`api.spitch.app`, Nigerian), the one service found that covers all four
+  languages with listening, translation and speaking. It is separate from the model on purpose: the
+  OmniRoute combo is text and images only.
+- **Where it shows.** "Say it" beside "Find my box" in the homepage ask box, "Say it" in the
+  `/packages` band, "Say it instead" above the dialog's questions, and a microphone beside Send to
+  answer a follow-up (with its own language picker). The voice panel: four language buttons (two by
+  two on a phone; remembered in `localStorage` `gp-voice-language`), a 96 px microphone with a level
+  ring, 30 s at most, and the privacy line. `useCanRecordVoice()` answers yes on the server so the
+  button is there from the first paint (it used to pop in and push the other buttons along); a browser
+  that can't record (no MediaRecorder, not https) drops it once the page is live.
+- **Listening.** The browser records (MediaRecorder), decodes and resamples to a **16 kHz mono PCM16
+  WAV** (`src/lib/record-voice.ts`, `src/lib/wav.ts`), refuses a clip under 0.6 s or silent, and posts
+  it with the language to **`POST /api/assistant/voice`**. The server parses the WAV itself
+  (`parseWav`: not a WAV 415, over 32 s or 2 MB 413, under 0.6 s or silent 422, all before paying),
+  transcribes with the catalogue's names and aliases as Spitch `special_words` hints, and translates
+  Hausa, Yorùbá and Igbo to English. It returns `{heard, english, language, seconds}`; the dialog shows
+  the shopper's own words (with "In English: …") and asks `/api/assistant/choose` with the English and
+  `channel: "voice"`.
+- **Answering out loud.** For a `channel: "voice"` question only, choose also returns
+  `speech: {text, token}`: the reply signed with an HMAC (`speakToken`). **`POST /api/assistant/speak`**
+  reads out only text carrying a valid token (403 otherwise, so it can't be used as a free
+  text-to-speech service), translates it for ha/yo/ig, and returns a 64 kbps MP3 as base64 (voices remi,
+  amina, sade, ngozi). `SpokenReply` plays it at once with Stop / Listen, shows the translated text,
+  and the microphone pauses it before listening. Typed questions are never read out.
+- **Nothing kept.** Spitch stores uploads and generated audio, so after each request `forgetFiles()`
+  (run in `after()`) finds our files by request id (paging, one retry) and deletes them. The ledger
+  records language, seconds, whether it was translated and a word count, never the words.
+- **Caps and cost.** The assistant's gate applies (8/min burst, `AI_DAILY_LIMIT` per person per task),
+  plus `VOICE_DAILY_LIMIT` (default 150) listening and speaking calls a day for the whole store. Spitch
+  charges $0.00042 a second to listen, $0.0014 a second to speak and $1 per 10,000 words translated:
+  roughly 1–2 US cents for a spoken question with a spoken answer. A 401/402/403 from Spitch (bad key,
+  no credit) shows "Voice is resting for now. Please type instead."
+- **Migration 030** (applied to production on 2026-12-15, recorded as `20261215061350`) widens the
+  `ai_requests.task` CHECK to `voice` and `speak`. On a database without it every voice ledger write
+  fails, which silently switches off the per-person cap and `VOICE_DAILY_LIMIT`: both count ledger
+  rows.
+- **Headers** (`next.config.ts`): `Permissions-Policy` has `microphone=(self)` (it was `microphone=()`,
+  which blocks `getUserMedia` outright) and the CSP has `media-src 'self' blob:` for the reply's audio.
+- **Admin.** `/admin/assistant` says whether voice is on, and shows spoken questions, answers read out,
+  minutes heard and the split by language.
+- **Tested** on 2026-12-15 against a stand-in Spitch (25 route checks; 38 browser checks with a fake
+  microphone, desktop and phone, on the dev server and a production build), **never against real
+  Spitch**: how well it understands each language is unverified until the key exists.
 
 ### Middleware & Auth
 `src/middleware.ts` handles all route protection using Supabase SSR:
@@ -1459,6 +1514,9 @@ AI_JSON_SCHEMA=                    # "off" for models without json_schema struct
 AI_TIMEOUT_MS=                     # Wait before the rule-based answer steps in (default 35000; photos ×1.5)
 AI_DAILY_LIMIT= / AI_GLOBAL_DAILY_LIMIT=   # Per person per task per 24 h (20) / whole store per 24 h (2000)
 AI_CLIENT_SALT=                    # Optional HMAC key for guest keys (defaults to the service-role key)
+SPITCH_API_KEY=                    # Voice ordering (Spitch) — server-only. Unset = no "Say it" anywhere; voice routes 404
+SPITCH_BASE_URL=                   # Defaults to https://api.spitch.app
+VOICE_DAILY_LIMIT=                 # Voice listening + speaking calls per 24 h for the whole store (default 150)
 ADMIN_GATE_SECRET=                 # The admin console's door key — server-only, NEVER prefix with
                                    # NEXT_PUBLIC_ (that inlines it into the client bundle). Unset, the
                                    # console serves 404s and nothing else: it fails CLOSED, deliberately
@@ -1508,12 +1566,15 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `src/lib/customisation.ts` / `src/lib/units.ts` | The one customisation pricing rule (swap pricing) / unit formatting and parsing — both client-safe |
 | `src/lib/catalogue.ts` / `src/lib/store-settings.ts` | Item catalogue reads (dual path) / the owner's switches (fail closed, 30 s cache) |
 | `src/lib/ai/` | The assistant: config, model, run, gate, ledger, catalogue context, choose, list, gift-note, pick |
-| `src/components/assistant/` | HeroAssistant (the homepage's ask box), AssistantLauncher (/packages), HelpMeChoose dialog (lazy, portalled), PickCard, GiftNoteHelper |
+| `src/components/assistant/` | HeroAssistant (the homepage's ask box), AssistantLauncher (/packages), HelpMeChoose dialog (lazy, portalled), PickCard, GiftNoteHelper, VoiceRecorder (+ `Heard`, `SpokenReply`) |
+| `src/lib/ai/speech.ts` | Voice: the Spitch calls (listen, translate, speak, delete files), the store-wide voice cap, the read-aloud token |
+| `src/lib/wav.ts` / `src/lib/record-voice.ts` | WAV encode, parse and peak (client-safe; the server's check too) / browser recording → 16 kHz mono WAV |
 | `scripts/generate-package-seed.mjs` / `scripts/assistant-evals.mjs` | SQL seed for 027 from the TS data / the assistant's scenario evals |
 | `supabase/migrations/026_orders_server_writes.sql` | Customers can't write orders directly. **Deploy the code first, then apply** |
 | `supabase/migrations/027_customisation_and_assistant.sql` | Catalogue, links, snapshot column, switches, AI ledger. Additive — safe before the code |
 | `supabase/migrations/028_itemized_boxes.sql` | Links every live line to a priced item (milk/malt in 100 g, gift lines with quantities). Data only; apply with the repricing |
 | `supabase/migrations/029_item_photos.sql` | `catalogue_items.image_url` (https only). Additive and re-runnable; safe before or after the code |
+| `supabase/migrations/030_voice.sql` | `ai_requests.task` allows `voice` and `speak`. Applied in prod (2026-12-15); on a fresh database, apply before voice goes live |
 | `supabase/migrations/022_shop_image_outreach.sql` | Image-outreach send ledger — RLS enabled with no policies; one row per email actually sent. **Apply before deploying `/admin/outreach`** |
 
 ## Goals Folder Workflow

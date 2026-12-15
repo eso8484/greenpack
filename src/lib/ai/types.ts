@@ -4,6 +4,7 @@
  */
 import type { PackageCategory, PackageCustomisation } from "@/types/packages";
 import type { ItemPhoto } from "@/lib/package-utils";
+import type { VoiceLanguage } from "./voice-languages";
 
 /** One recommended box, fully resolved and priced by the server. */
 export interface AssistantPick {
@@ -41,6 +42,27 @@ export interface ChooseResponse {
   followUp: string | null;
   pick: AssistantPick | null;
   usedFallback: boolean;
+  /** The reply as it can be read aloud, signed by the server. Null while voice is off. */
+  speech: { text: string; token: string } | null;
+}
+
+/** POST /api/assistant/voice: what the shopper said. */
+export interface VoiceResponse {
+  /** Their words, in the language they spoke. */
+  heard: string;
+  /** The same in English, when they spoke Hausa, Yorùbá or Igbo (null if English or Pidgin, or if translation failed). */
+  english: string | null;
+  language: VoiceLanguage;
+  seconds: number;
+}
+
+/** POST /api/assistant/speak: the assistant's reply, read aloud. */
+export interface SpeakResponse {
+  /** What was read out: the reply, translated when the shopper spoke Hausa, Yorùbá or Igbo. */
+  text: string;
+  /** Base64 audio. */
+  audio: string;
+  mime: string;
 }
 
 export interface ListMatchResponse {

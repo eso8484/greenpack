@@ -6,6 +6,7 @@ import { CoreRow, PackagesHeaderBand, TrustStrip } from "@/components/packages/S
 import OccasionRow from "@/components/packages/OccasionRow";
 import AssistantLauncher from "@/components/assistant/AssistantLauncher";
 import { assistantAvailable } from "@/lib/ai/config";
+import { speechConfig } from "@/lib/ai/speech";
 
 export const metadata: Metadata = {
   title: "Packages",
@@ -33,7 +34,9 @@ export default async function PackagesPage() {
     <>
       <PackagesHeaderBand
         assistant={
-          assistantOn && packages.length > 0 ? <AssistantLauncher occasions={occasionNames} /> : null
+          assistantOn && packages.length > 0 ? (
+            <AssistantLauncher occasions={occasionNames} voice={speechConfig() !== null} />
+          ) : null
         }
       />
       <CoreRow packages={core} />

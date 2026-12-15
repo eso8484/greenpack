@@ -2,9 +2,10 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useState } from "react";
-import { IconList, IconSparkle } from "@/components/packages/icons";
+import { IconList, IconMic, IconSparkle } from "@/components/packages/icons";
 import { btnGhostOnDark } from "@/components/packages/styles";
 import type { AssistantTab } from "./HelpMeChoose";
+import { useCanRecordVoice } from "./use-can-record-voice";
 
 // The dialog (and everything it imports) loads on the first tap, never with the page.
 const HelpMeChoose = dynamic(() => import("./HelpMeChoose"), { ssr: false });
@@ -15,12 +16,15 @@ const HelpMeChoose = dynamic(() => import("./HelpMeChoose"), { ssr: false });
  * says the assistant is on, so a switched-off assistant leaves no trace. (The
  * homepage has its own, larger way in: `HeroAssistant`.)
  */
-export default function AssistantLauncher({ occasions }: { occasions: string[] }) {
+export default function AssistantLauncher({ occasions, voice = false }: { occasions: string[]; voice?: boolean }) {
+  const canSpeak = useCanRecordVoice() && voice;
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<AssistantTab>("describe");
+  const [byVoice, setByVoice] = useState(false);
   const close = useCallback(() => setOpen(false), []);
-  const start = (which: AssistantTab) => {
+  const start = (which: AssistantTab, spoken = false) => {
     setTab(which);
+    setByVoice(spoken);
     setOpen(true);
   };
 
@@ -34,8 +38,22 @@ export default function AssistantLauncher({ occasions }: { occasions: string[] }
         <button type="button" onClick={() => start("list")} className={`${btnGhostOnDark} min-h-[42px] px-5`}>
           <IconList className="h-4 w-4 text-gold" /> Use my list
         </button>
+        {canSpeak && (
+          <button type="button" onClick={() => start("describe", true)} className={`${btnGhostOnDark} min-h-[42px] px-5`}>
+            <IconMic className="h-4 w-4 text-gold" /> Say it
+          </button>
+        )}
       </div>
-      {open && <HelpMeChoose open={open} initialTab={tab} occasions={occasions} onClose={close} />}
+      {open && (
+        <HelpMeChoose
+          open={open}
+          initialTab={tab}
+          voice={voice}
+          startWithVoice={byVoice}
+          occasions={occasions}
+          onClose={close}
+        />
+      )}
     </>
   );
 }

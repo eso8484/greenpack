@@ -29,6 +29,8 @@ export const ChooseInputSchema = z.object({
     .max(8)
     .optional()
     .default([]),
+  /** How the shopper asked: typed, or spoken (/api/assistant/voice). For the ledger only. */
+  channel: z.enum(["text", "voice"]).optional().default("text"),
 });
 export type ChooseInput = z.infer<typeof ChooseInputSchema>;
 

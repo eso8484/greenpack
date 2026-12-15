@@ -12,7 +12,7 @@ export default function PrivacyPage() {
           Privacy Policy
         </h1>
         <p className="text-sm text-gray-500 dark:text-gray-400 mb-8">
-          Last updated: March 1, 2026
+          Last updated: December 15, 2026
         </p>
 
         <div className="prose prose-gray dark:prose-invert max-w-none space-y-6 text-gray-700 dark:text-gray-300 text-sm leading-relaxed">
@@ -75,6 +75,7 @@ export default function PrivacyPage() {
               <li><strong>Vendors:</strong> When you place an order, we share necessary contact information with the vendor to fulfill your order</li>
               <li><strong>Couriers:</strong> When delivery is requested, we share pickup and delivery addresses with assigned couriers</li>
               <li><strong>Service Providers:</strong> We use third-party services for SMS verification (Termii), payment processing, and hosting</li>
+              <li><strong>AI shopping assistant:</strong> When you ask our assistant for a suggestion, what you type, or the photo of your list, is sent to the AI service that works out the answer. If you speak to it, your recording is sent to Spitch, a Nigerian speech service, to be turned into text (and, for Hausa, Yorùbá or Igbo, translated), and the answer can be read back to you the same way. We don&apos;t keep your words, photo or recording, and we ask Spitch to delete the recording straight after. We only keep a record of what was suggested</li>
               <li><strong>Legal Requirements:</strong> We may disclose information when required by law or to protect our rights</li>
             </ul>
           </section>

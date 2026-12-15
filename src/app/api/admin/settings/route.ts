@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { isMissingTable, migrationMissingResponse, requireAdmin, writeAudit } from "@/lib/admin-auth";
 import { getStoreSettings, invalidateStoreSettings } from "@/lib/store-settings";
 import { aiConfig } from "@/lib/ai/config";
+import { speechConfig } from "@/lib/ai/speech";
 
 /**
  * GET   /api/admin/settings — the owner's switches, and whether a model is
@@ -24,6 +25,7 @@ export async function GET() {
   invalidateStoreSettings();
   const settings = await getStoreSettings();
   const config = aiConfig();
+  const speech = speechConfig();
   return NextResponse.json({
     success: true,
     data: {
@@ -31,6 +33,8 @@ export async function GET() {
       assistantConfigured: Boolean(config),
       model: config ? { provider: config.provider, text: config.model, vision: config.visionModel } : null,
       limits: config ? { perPersonPerDay: config.dailyLimit, storePerDay: config.globalDailyLimit } : null,
+      // Voice needs SPITCH_API_KEY as well as the assistant. Never the key itself.
+      voice: speech ? { provider: "Spitch", storePerDay: speech.dailyLimit } : null,
     },
   });
 }

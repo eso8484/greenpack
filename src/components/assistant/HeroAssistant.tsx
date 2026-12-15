@@ -2,9 +2,10 @@
 
 import dynamic from "next/dynamic";
 import { useCallback, useId, useRef, useState, type FormEvent } from "react";
-import { IconCamera, IconList, IconSparkle } from "@/components/packages/icons";
-import { btnPrimary } from "@/components/packages/styles";
+import { IconCamera, IconList, IconMic, IconSparkle } from "@/components/packages/icons";
+import { btnPrimary, btnSecondary } from "@/components/packages/styles";
 import type { AssistantTab } from "./HelpMeChoose";
+import { useCanRecordVoice } from "./use-can-record-voice";
 
 // The dialog (and everything it imports) loads on first use, never with the page.
 const HelpMeChoose = dynamic(() => import("./HelpMeChoose"), { ssr: false });
@@ -22,15 +23,16 @@ const EXAMPLES: { label: string; prompt: string }[] = [
   { label: "Na 8 of us for house", prompt: "Na 8 of us for house." },
 ];
 
-type Session = { id: number; tab: AssistantTab; prompt?: string; photo?: File };
+type Session = { id: number; tab: AssistantTab; prompt?: string; photo?: File; voice?: boolean };
 
 /**
  * The homepage's ask box — the shopping assistant as the first thing a visitor
- * sees. Type who you're feeding, snap a market list, or tap an example: each
- * opens the assistant already working on it. Rendered only while the assistant
- * is on (see `AssistantHomeHero`).
+ * sees. Type who you're feeding, say it (while voice is on), snap a market
+ * list, or tap an example: each opens the assistant already working on it.
+ * Rendered only while the assistant is on (see `AssistantHomeHero`).
  */
-export default function HeroAssistant({ occasions }: { occasions: string[] }) {
+export default function HeroAssistant({ occasions, voice = false }: { occasions: string[]; voice?: boolean }) {
+  const canSpeak = useCanRecordVoice() && voice;
   const [text, setText] = useState("");
   const [session, setSession] = useState<Session | null>(null);
   const sessions = useRef(0);
@@ -105,9 +107,21 @@ export default function HeroAssistant({ occasions }: { occasions: string[] }) {
           <button type="button" onClick={() => start({ tab: "list" })} className={pill}>
             <IconList className="h-4 w-4 text-gold-700 dark:text-gold" /> Paste a list
           </button>
-          <button type="submit" className={`${btnPrimary} mt-1 w-full sm:ml-auto sm:mt-0 sm:w-auto`}>
-            <IconSparkle className="h-4 w-4 text-gold" /> Find my box
-          </button>
+          {/* The two ways to ask: say it, or send what's typed. */}
+          <div className="mt-1 flex w-full gap-2 sm:ml-auto sm:mt-0 sm:w-auto">
+            {canSpeak && (
+              <button
+                type="button"
+                onClick={() => start({ tab: "describe", voice: true })}
+                className={`${btnSecondary} shrink-0 px-5`}
+              >
+                <IconMic className="h-4 w-4 text-gold-700 dark:text-gold" /> Say it
+              </button>
+            )}
+            <button type="submit" className={`${btnPrimary} flex-1 sm:flex-none`}>
+              <IconSparkle className="h-4 w-4 text-gold" /> Find my box
+            </button>
+          </div>
         </div>
       </form>
 
@@ -138,6 +152,8 @@ export default function HeroAssistant({ occasions }: { occasions: string[] }) {
           initialTab={session.tab}
           initialPrompt={session.prompt}
           initialPhoto={session.photo}
+          voice={voice}
+          startWithVoice={session.voice}
           occasions={occasions}
           onClose={close}
         />

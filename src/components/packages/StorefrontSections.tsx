@@ -95,7 +95,16 @@ export function HomeHero({ photos }: { photos?: ItemPhoto[] } = {}) {
  * items' photos, or the lineup art until there are four) carries a short example
  * conversation (decoration; hidden from screen readers).
  */
-export function AssistantHomeHero({ assistant, photos }: { assistant: ReactNode; photos?: ItemPhoto[] }) {
+export function AssistantHomeHero({
+  assistant,
+  photos,
+  voice = false,
+}: {
+  assistant: ReactNode;
+  photos?: ItemPhoto[];
+  /** Voice is on: say so, it's the headline feature for a shopper who'd rather talk. */
+  voice?: boolean;
+}) {
   const browse =
     "inline-flex min-h-[44px] items-center gap-1.5 font-semibold text-ivory underline-offset-4 transition-colors hover:text-gold-200 hover:underline";
   return (
@@ -116,8 +125,18 @@ export function AssistantHomeHero({ assistant, photos }: { assistant: ReactNode;
             <span className="italic text-gold-200">planned by AI.</span>
           </h1>
           <p className="mt-4 max-w-lg text-[15px] leading-relaxed text-ivory/80 text-pretty md:text-lg">
-            Monthly foodstuff packages, delivered across Abuja. Tell our AI who you&apos;re feeding, or snap
-            your market list, and get your box, priced, in seconds.
+            {voice ? (
+              <>
+                Monthly foodstuff packages, delivered across Abuja. Tell our AI who you&apos;re feeding, snap your
+                market list, or just say it in English, Pidgin, Hausa, Yorùbá or Igbo, and get your box, priced, in
+                seconds.
+              </>
+            ) : (
+              <>
+                Monthly foodstuff packages, delivered across Abuja. Tell our AI who you&apos;re feeding, or snap
+                your market list, and get your box, priced, in seconds.
+              </>
+            )}
           </p>
           <div className="mt-6">{assistant}</div>
           <p className="mt-3 flex flex-wrap items-center gap-x-5 text-sm text-ivory/70">
