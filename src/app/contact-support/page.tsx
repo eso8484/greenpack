@@ -402,8 +402,11 @@ export default function ContactSupportPage() {
     );
   }, [clearPendingAssistantReplies, orders.length, user]);
 
+  // Re-seed the conversation when the visitor signs in or out. The auth state
+  // lives outside this page, so syncing on its change is what an effect is for.
   useEffect(() => {
     if (!user) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- runs only on sign-in/out
       setActiveTicketId(null);
       setMode("assistant");
       setMessages(buildLoginRequiredMessages());
@@ -538,12 +541,6 @@ export default function ContactSupportPage() {
 
     return () => window.clearInterval(poll);
   }, [activeTicketId, mode, syncTicketState]);
-
-  useEffect(() => {
-    if (!chatOnly) return;
-    setIsWidgetOpen(true);
-    setWidgetTab("messages");
-  }, [chatOnly]);
 
   useEffect(() => {
     if (chatOnly) return;
@@ -1124,7 +1121,9 @@ export default function ContactSupportPage() {
                       >
                         {message.imageUrl ? (
                           <a href={message.imageUrl} target="_blank" rel="noreferrer" className="block">
+                            {/* eslint-disable-next-line @next/next/no-img-element -- a customer's own screenshot in a chat bubble, from any host */}
                             <img
+                              loading="lazy"
                               src={message.imageUrl}
                               alt={message.imageAlt ?? "Uploaded screenshot"}
                               className="h-auto max-h-56 w-full max-w-[240px] rounded-[10px] object-cover"

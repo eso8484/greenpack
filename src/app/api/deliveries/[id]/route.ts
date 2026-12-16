@@ -178,17 +178,29 @@ export async function PUT(
 
       if (status === "delivered" && customerPhone) {
         await notifyCustomerDeliveryComplete(customerPhone, orderRef);
-
-        // Increment courier total_deliveries
-        try {
-          await supabase.rpc("increment_courier_deliveries", { courier_id: user.id });
-        } catch {
-          // RPC may not exist yet — safe to ignore
-        }
       }
     } catch (smsErr) {
       console.error("SMS notification failed:", smsErr);
       // Don't fail the request for SMS errors
+    }
+
+    // Keep the courier's delivery count right. It used to call a database
+    // function that was never created, so the count stayed at 0. Recounting
+    // (rather than adding one) can't drift, even if this runs twice.
+    if (status === "delivered") {
+      try {
+        const admin = createAdminClient();
+        const { count } = await admin
+          .from("deliveries")
+          .select("id", { count: "exact", head: true })
+          .eq("courier_id", user.id)
+          .eq("status", "delivered");
+        if (count != null) {
+          await admin.from("couriers").update({ total_deliveries: count }).eq("id", user.id);
+        }
+      } catch (countErr) {
+        console.error("Courier delivery count update failed:", countErr);
+      }
     }
 
     // Courier auto-payout on delivered. Runs in the same request because the

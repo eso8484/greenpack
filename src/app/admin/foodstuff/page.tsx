@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { toast } from "sonner";
-import { FoodstuffOrder, FoodstuffOrderStatus } from "@/types/foodstuff";
+import { FoodstuffOrder } from "@/types/foodstuff";
 import { formatPrice } from "@/lib/utils";
 
 export default function AdminFoodstuffQueuePage() {

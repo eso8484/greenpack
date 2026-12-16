@@ -365,7 +365,9 @@ export async function POST(request: Request) {
     // the customer hit a payment error instead of a checkout error. Validate
     // first and write nothing that cannot be paid.
     const shopIds = Array.from(new Set(verifiedItems.map((item) => item.shop_id)));
-    const { data: orderShops, error: orderShopsError } = await supabase
+    // Admin client: the subaccount id is a settlement column, readable only
+    // with the service role (migration 031, src/lib/shop-columns.ts).
+    const { data: orderShops, error: orderShopsError } = await createAdminClient()
       .from("shops")
       .select("id, name, flutterwave_subaccount_id")
       .in("id", shopIds);

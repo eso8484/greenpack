@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { geocodeAddress } from "@/lib/geocode";
 import { UpdateShopSchema } from "@/lib/shop-schema";
 import { isCategoryPublic } from "@/lib/catalog-visibility";
+import { SHOP_PUBLIC_COLUMNS } from "@/lib/shop-columns";
 
 export async function GET(
   _request: Request,
@@ -24,7 +25,7 @@ export async function GET(
     if (isUuid) {
       const res = await supabase
         .from("shops")
-        .select("*")
+        .select(SHOP_PUBLIC_COLUMNS)
         .eq("id", shopId)
         .maybeSingle();
       if (!res.error && res.data) data = res.data;
@@ -33,7 +34,7 @@ export async function GET(
     if (!data) {
       const res = await supabase
         .from("shops")
-        .select("*")
+        .select(SHOP_PUBLIC_COLUMNS)
         .eq("slug", shopId)
         .maybeSingle();
       if (res.error && isUuid) {
@@ -144,7 +145,7 @@ export async function PUT(
       .update({ ...parsed.data, updated_at: new Date().toISOString() })
       .eq("id", shopId)
       .eq("owner_id", user.id)
-      .select()
+      .select(SHOP_PUBLIC_COLUMNS)
       .single();
 
     if (error) throw error;
@@ -183,7 +184,7 @@ export async function PUT(
             .from("shops")
             .update({ lat: geo.lat, lng: geo.lng, updated_at: new Date().toISOString() })
             .eq("id", shopId)
-            .select()
+            .select(SHOP_PUBLIC_COLUMNS)
             .single();
           if (geoUpdateError) {
             console.warn("Failed to persist geocoded coords for shop", shopId, geoUpdateError);

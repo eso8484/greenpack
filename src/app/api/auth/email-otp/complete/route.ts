@@ -3,6 +3,7 @@ import { isFoodstuffOnly, VENDOR_PORTAL_CLOSED_MESSAGE } from "@/lib/storefront-
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveVendorAuthEmail } from "@/lib/vendor-identity";
+import { rateLimit, clientIp, tooManyRequests } from "@/lib/rate-limit";
 
 /**
  * Step 2 of OTP-gated email login.
@@ -39,6 +40,17 @@ export async function POST(request: Request) {
     }
     const normalizedEmail = email.trim().toLowerCase();
     const normalizedCode = String(code).trim();
+
+    // The code is matched in the query below, with no attempt count, so cap
+    // guesses here: 10 per address and 30 per network every 10 minutes leaves
+    // a 6-digit code out of reach, and a person retyping a code unaffected.
+    const [byEmail, byIp] = await Promise.all([
+      rateLimit(`email-otp-complete:${normalizedEmail}`, 10, 600),
+      rateLimit(`email-otp-complete-ip:${clientIp(request)}`, 30, 600),
+    ]);
+    if (!byEmail || !byIp) {
+      return tooManyRequests("Too many tries. Please wait a few minutes and try again.");
+    }
 
     const admin = createAdminClient();
 

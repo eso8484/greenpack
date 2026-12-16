@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { rateLimit, tooManyRequests } from "@/lib/rate-limit";
 import {
   ALLOWED_TYPES,
   MAX_SIZE_BYTES,
@@ -31,6 +32,12 @@ export async function POST(request: Request) {
     } = await supabase.auth.getUser();
     if (!user) {
       return NextResponse.json({ success: false, error: "Sign in required" }, { status: 401 });
+    }
+    // Any signed-in account may upload (vendors, the owner's item photos), so
+    // cap it: generous for photographing a whole catalogue, not for filling
+    // the bucket.
+    if (!(await rateLimit(`upload:${user.id}`, 120, 3600))) {
+      return tooManyRequests("Too many uploads in a short time. Please wait a little and try again.");
     }
 
     const formData = await request.formData();

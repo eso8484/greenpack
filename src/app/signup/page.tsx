@@ -14,6 +14,7 @@ import PasswordStrength, {
 import OTPInput from "@/components/auth/OTPInput";
 import AuthBackdrop from "@/components/auth/AuthBackdrop";
 import AddressAutocomplete from "@/components/ui/AddressAutocomplete";
+import { CUSTOMER_MIN_AGE, latestBirthDateFor } from "@/lib/age";
 
 type Step = "form" | "verify-email" | "complete";
 
@@ -49,6 +50,8 @@ export default function SignUpPage() {
   const defaultDestination = foodstuffOnly ? "/" : "/browse";
 
   const [step, setStep] = useState<Step>("form");
+  // The terms' minimum age for a customer account, worked out once.
+  const [latestBirthDate] = useState(() => latestBirthDateFor(CUSTOMER_MIN_AGE));
   const [form, setForm] = useState({
     fullName: "",
     email: "",
@@ -397,9 +400,7 @@ export default function SignUpPage() {
                   required
                   value={form.dateOfBirth}
                   onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })}
-                  max={new Date(Date.now() - 13 * 365.25 * 24 * 60 * 60 * 1000)
-                    .toISOString()
-                    .split("T")[0]}
+                  max={latestBirthDate}
                   className="w-full px-4 py-3 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-green-500 focus:border-transparent outline-none transition text-sm"
                 />
               </div>

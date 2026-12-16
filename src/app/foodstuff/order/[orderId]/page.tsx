@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useParams } from "next/navigation";
@@ -75,7 +75,7 @@ export default function FoodstuffOrderTrackingPage() {
   const [error, setError] = useState<string | null>(null);
   const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
 
-  const fetchOrder = async () => {
+  const fetchOrder = useCallback(async () => {
     if (!orderId) return;
     try {
       const res = await fetch(`/api/foodstuff/orders/${orderId}`);
@@ -90,14 +90,14 @@ export default function FoodstuffOrderTrackingPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [orderId]);
 
   useEffect(() => {
     fetchOrder();
     // Poll every 15 seconds while order is active
     const interval = setInterval(fetchOrder, 15000);
     return () => clearInterval(interval);
-  }, [orderId]);
+  }, [fetchOrder]);
 
   if (loading) {
     return (
@@ -119,7 +119,7 @@ export default function FoodstuffOrderTrackingPage() {
           <span className="text-4xl">🔍</span>
           <h2 className="text-lg font-bold">Order Not Found</h2>
           <p className="text-xs text-gray-500">
-            We couldn't find an order with reference: <code className="text-green-600 font-bold">{orderId}</code>
+            We couldn&apos;t find an order with reference: <code className="text-green-600 font-bold">{orderId}</code>
           </p>
           <Link
             href="/foodstuff"
@@ -364,7 +364,7 @@ export default function FoodstuffOrderTrackingPage() {
                   </span>
                   {item.notes && (
                     <span className="block text-[11px] text-gray-500 italic">
-                      "{item.notes}"
+                      &ldquo;{item.notes}&rdquo;
                     </span>
                   )}
                 </div>

@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { geocodeAddress } from "@/lib/geocode";
 import { CreateShopSchema, UpdateShopSchema } from "@/lib/shop-schema";
+import { SHOP_PUBLIC_COLUMNS } from "@/lib/shop-columns";
 
 export async function GET() {
   try {
@@ -17,7 +18,7 @@ export async function GET() {
 
     const { data: shop, error } = await supabase
       .from("shops")
-      .select("*")
+      .select(SHOP_PUBLIC_COLUMNS)
       .eq("owner_id", user.id)
       .order("created_at", { ascending: true })
       .limit(1)
@@ -172,7 +173,7 @@ export async function POST(request: Request) {
         lat,
         lng,
       })
-      .select()
+      .select(SHOP_PUBLIC_COLUMNS)
       .single();
 
     if (shopError) throw shopError;
@@ -242,7 +243,7 @@ export async function PATCH(request: Request) {
         updated_at: new Date().toISOString(),
       })
       .eq("id", shop.id)
-      .select()
+      .select(SHOP_PUBLIC_COLUMNS)
       .single();
 
     if (updateError) throw updateError;

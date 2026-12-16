@@ -9,6 +9,8 @@ interface SearchSuggestionsProps {
   suggestions: Suggestion[];
   isLoading: boolean;
   activeIndex: number;
+  /** The listbox's id, which the search input names in `aria-controls`. */
+  id?: string;
   onSelect: (suggestion: Suggestion) => void;
   className?: string;
   /** When set, clicking "Search for X" submits the freeform query. */
@@ -43,6 +45,7 @@ export default function SearchSuggestions({
   onSelect,
   onSubmitFreeform,
   className = "",
+  id,
 }: SearchSuggestionsProps) {
   const trimmed = query.trim();
   if (trimmed.length === 0) return null;
@@ -53,6 +56,7 @@ export default function SearchSuggestions({
     <div
       className={`absolute left-0 right-0 top-full mt-2 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-2xl overflow-hidden z-50 ${className}`}
       role="listbox"
+      id={id}
     >
       {isLoading && !hasResults && (
         <div className="px-4 py-6 text-center text-sm text-gray-500 dark:text-gray-400">

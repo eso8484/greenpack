@@ -298,6 +298,11 @@ function isFoodstuffClosedPath(pathname: string): boolean {
 function isFoodstuffClosedApi(pathname: string, method: string): boolean {
   if (pathname.startsWith("/api/seller/") || pathname === "/api/seller") return true;
   if (pathname.startsWith("/api/vendor/") || pathname === "/api/vendor") return true;
+  // The legacy market-run API (`/foodstuff`'s, closed above). Its tables were
+  // never created in production, so it answered from demo data — including
+  // demo phone numbers its status changes would text. The courier hub and the
+  // admin console keep it (they are not closed), behind its own role check.
+  if (pathname.startsWith("/api/foodstuff/") || pathname === "/api/foodstuff") return true;
   const marketplace = ["/api/shops", "/api/products", "/api/services"].some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
   );

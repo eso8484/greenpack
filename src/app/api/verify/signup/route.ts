@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { verifyOtp } from "@/lib/otp";
 import { rateLimit, clientIp, tooManyRequests } from "@/lib/rate-limit";
+import { CUSTOMER_MIN_AGE, isAtLeastYearsOld } from "@/lib/age";
 
 export async function POST(request: Request) {
   try {
@@ -27,6 +28,16 @@ export async function POST(request: Request) {
     if (!email || !password || !fullName || !code) {
       return NextResponse.json(
         { success: false, error: "Missing required fields" },
+        { status: 400 }
+      );
+    }
+
+    // The terms' minimum age, checked here too: the form's date limit is only
+    // a hint to the browser. Before the code is used, so a mistyped date
+    // doesn't cost the person their code.
+    if (dateOfBirth && !isAtLeastYearsOld(String(dateOfBirth), CUSTOMER_MIN_AGE)) {
+      return NextResponse.json(
+        { success: false, error: `You must be at least ${CUSTOMER_MIN_AGE} years old to create an account.` },
         { status: 400 }
       );
     }

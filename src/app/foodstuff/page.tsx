@@ -389,7 +389,7 @@ export default function FoodstuffLandingPage() {
                           </span>
                           {item.notes && (
                             <span className="block text-[11px] text-gray-500 italic">
-                              "{item.notes}"
+                              &ldquo;{item.notes}&rdquo;
                             </span>
                           )}
                         </div>
@@ -706,7 +706,7 @@ export default function FoodstuffLandingPage() {
 
               <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/40 text-[11px] text-amber-900 dark:text-amber-200 leading-snug">
                 📸 <strong>Honest pricing promise:</strong> Your shopper will photograph the market
-                vendor's paper receipt. If commodity prices at the market are lower today, the
+                vendor&apos;s paper receipt. If commodity prices at the market are lower today, the
                 difference is credited back to you immediately!
               </div>
             </div>

@@ -35,7 +35,11 @@ export async function GET() {
       return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
     }
 
-    const { data: shop, error } = await supabase
+    // Admin client, scoped to the signed-in vendor's own shop: the settlement
+    // columns are readable only with the service role (migration 031,
+    // src/lib/shop-columns.ts), so a seller sees their own bank details here and
+    // nobody else's anywhere.
+    const { data: shop, error } = await createAdminClient()
       .from("shops")
       .select(
         "id, name, contact, flutterwave_subaccount_id, settlement_bank_code, settlement_account_number, settlement_account_name"

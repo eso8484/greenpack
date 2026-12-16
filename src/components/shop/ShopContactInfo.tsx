@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Card from "@/components/ui/Card";
 import type { Shop } from "@/types";
 
@@ -17,6 +17,15 @@ function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): nu
     Math.sin(dLat / 2) ** 2 +
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/** Declared once, outside render, so React keeps each tile between renders. */
+function IconTile({ icon }: { icon: string }) {
+  return (
+    <span className="flex items-center justify-center w-9 h-9 shrink-0 rounded-xl bg-green-500/10 text-green-600 dark:text-green-400">
+      <span className="material-symbols-outlined text-[20px]">{icon}</span>
+    </span>
+  );
 }
 
 export default function ShopContactInfo({ shop }: ShopContactInfoProps) {
@@ -43,7 +52,10 @@ export default function ShopContactInfo({ shop }: ShopContactInfoProps) {
           .join(", ")
       )}&z=14&output=embed`;
 
-  useEffect(() => {
+  // Asked for only when the visitor taps "How far is it?": a location prompt
+  // the moment a shop page opens is one most people refuse, and browsers flag it.
+  const [locationRefused, setLocationRefused] = useState(false);
+  const findDistance = () => {
     if (!hasCoords || !("geolocation" in navigator)) return;
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
@@ -51,16 +63,13 @@ export default function ShopContactInfo({ shop }: ShopContactInfoProps) {
         setDistanceKm(haversineKm(pos.coords.latitude, pos.coords.longitude, lat!, lng!));
         setLocating(false);
       },
-      () => setLocating(false),
+      () => {
+        setLocating(false);
+        setLocationRefused(true);
+      },
       { enableHighAccuracy: false, timeout: 8000, maximumAge: 5 * 60_000 }
     );
-  }, [hasCoords, lat, lng]);
-
-  const IconTile = ({ icon }: { icon: string }) => (
-    <span className="flex items-center justify-center w-9 h-9 shrink-0 rounded-xl bg-green-500/10 text-green-600 dark:text-green-400">
-      <span className="material-symbols-outlined text-[20px]">{icon}</span>
-    </span>
-  );
+  };
 
   return (
     <Card className="p-5 rounded-2xl">
@@ -131,7 +140,21 @@ export default function ShopContactInfo({ shop }: ShopContactInfoProps) {
               </p>
             )}
             {locating && distanceKm == null && (
-              <p className="mt-1 text-xs text-gray-400">Calculating distance…</p>
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Calculating distance…</p>
+            )}
+            {hasCoords && !locating && distanceKm == null && !locationRefused && (
+              <button
+                type="button"
+                onClick={findDistance}
+                className="mt-1 text-xs font-semibold text-green-700 dark:text-green-400 hover:underline"
+              >
+                How far is it from me?
+              </button>
+            )}
+            {locationRefused && distanceKm == null && (
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                We couldn&apos;t get your location, so we can&apos;t show the distance.
+              </p>
             )}
           </div>
         </div>

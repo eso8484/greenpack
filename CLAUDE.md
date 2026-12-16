@@ -13,7 +13,8 @@ marketplace). Vendors list businesses with video showcases, products, and servic
 **Backend**: Supabase (PostgreSQL + Auth + RLS). Falls back to mock TypeScript data when `NEXT_PUBLIC_SUPABASE_URL` is not configured.
 
 ## Tech Stack
-- **Next.js 16.2.6** — App Router, TypeScript, Turbopack
+- **Next.js 16.4.6** — App Router, TypeScript, Turbopack (16.2.6 until 2026-12-16; upgraded for security fixes, with `eslint-config-next` 16.4.6, zod 4.6, nodemailer 10)
+- **Vercel** — functions pinned to `dub1` (Dublin) in `vercel.json`, next to the database (eu-west-1). They ran in `iad1` (Washington) before, so every database query crossed the Atlantic
 - **React 19**
 - **Tailwind CSS v3** — class-based dark mode (`darkMode: "class"`)
 - **Framer Motion** — animations (`whileHover`, `whileTap`, `AnimatePresence`)
@@ -79,6 +80,7 @@ src/
 │       │   ├── outreach/           # GET the unlisted queue | POST a test or a real send (admin)
 │       │   └── vendors/            # Elite queue + per-application review (admin)
 │       ├── auth/callback/          # Supabase auth callback (OAuth/magic link)
+│       ├── auth/phone-signin/      # POST — phone + password sign-in, done on the server (replaced verify/phone-lookup)
 │       ├── couriers/apply/         # POST — courier application
 │       ├── deliveries/             # GET all | POST create delivery
 │       │   ├── available/          # GET available jobs for couriers
@@ -157,6 +159,7 @@ supabase/
   └── 028_itemized_boxes.sql                       # every live line linked (milk/malt per 100 g, gift lines with quantities) — apply WITH the repricing
   └── 029_item_photos.sql                          # catalogue_items.image_url (https only) — item photos (applied in prod)
   └── 030_voice.sql                                # ai_requests.task allows 'voice' and 'speak' (applied in prod)
+  └── 031_shop_settlement_private.sql              # shops: bank details hidden from the public, privileged columns guarded — deploy the code FIRST
 ```
 
 `src/lib/vendor-identity.ts` — the one home for the split vendor/customer identity rule (see
@@ -227,7 +230,7 @@ reads it once and passes it through `AppChrome` → `StorefrontModeProvider`; cl
 
 | Where | Behaviour |
 |---|---|
-| `src/middleware.ts` (before the Supabase client is created) | `/browse`, `/shop/*`, `/sell`, `/vendor/*`, `/seller/*`, `/foodstuff` → **308** to `/packages` with `Cache-Control: no-store` (so the permanent redirect stays reversible for returning visitors) and `X-Robots-Tag: noindex`. `/foodstuff/order/*` stays open (past orders). `/login?mode=vendor` and `/signup?role=vendor` → 307 with the param stripped. The vendor host redirects everything to `siteUrl("/packages")` (its `/api` answers 403). `/api/seller/*`, `/api/vendor/*` and non-GET `/api/shops|products|services*` → 403 JSON. Courier and admin hosts: untouched |
+| `src/middleware.ts` (before the Supabase client is created) | `/browse`, `/shop/*`, `/sell`, `/vendor/*`, `/seller/*`, `/foodstuff` → **308** to `/packages` with `Cache-Control: no-store` (so the permanent redirect stays reversible for returning visitors) and `X-Robots-Tag: noindex`. `/foodstuff/order/*` stays open (past orders). `/login?mode=vendor` and `/signup?role=vendor` → 307 with the param stripped. The vendor host redirects everything to `siteUrl("/packages")` (its `/api` answers 403). `/api/seller/*`, `/api/vendor/*`, `/api/foodstuff*` and non-GET `/api/shops|products|services*` → 403 JSON (`/api/foodstuff*` since 2026-12-16: its tables were never migrated, and its mock fallback served demo orders to anyone). Courier and admin hosts: untouched |
 | Auth routes | `email-otp/start`, `email-otp/complete`, `reset/request`, `verify/send-email` (role=vendor) refuse the vendor lane with `VENDOR_PORTAL_CLOSED_MESSAGE`; the OAuth callback sends a vendor lane to `/login?error=vendor_closed` |
 | Homepage / header / footer / help | Hero (AI-first while the assistant is on) + core row + Occasional row + trust strip only; nav is Home, Packages, Help, Cart, Account; no vendor links; package FAQs (`src/lib/data/faqs.ts`; the marketplace set is kept in `faqs-marketplace.ts`) |
 | Search | `/api/search/suggest`, `/api/search`, `/search` return **packages only** (`src/lib/package-search.ts`, matched on name, occasion and every item inside) |
@@ -348,6 +351,65 @@ handler with `createAdminClient()` after that route's own checks**: POST `/api/o
 initialize route (`.eq("customer_id", user.id)` kept on every write), the webhook/verify path
 (`payment-fulfillment.ts`) and `/api/admin/orders/*`. **Never write orders with the session client
 again** — it fails now, by design. Deploy order: code first, then 026.
+
+### Shop bank details are private (migration 031)
+Found on 2026-12-16: `shops` is world-readable by design (`shops_select_all` is `true`), and the
+`anon` role could SELECT **every column**, including `settlement_bank_code`,
+`settlement_account_number`, `settlement_account_name`, `flutterwave_subaccount_id` and
+`paystack_subaccount_code`. The anon key ships in the JS bundle, so anyone could read the bank
+details of the 5 shops that had them, straight from PostgREST. RLS chooses rows, not columns.
+
+- **031** revokes table-wide SELECT on `shops` from `anon` and `authenticated` and grants back only
+  the public columns. Those columns are `SHOP_PUBLIC_COLUMNS` in `src/lib/shop-columns.ts`; the two
+  lists must stay the same.
+- **Never `select("*")` on `shops` with a session client.** After 031 it fails with "permission
+  denied". The same goes for `.insert().select()` / `.update().select()` without a list, which
+  default to `*`. Every shop read in `db.ts`, `/api/shops*` and `/api/seller/shop` passes
+  `SHOP_PUBLIC_COLUMNS`. It must be **one string literal**: supabase-js parses the list at the type
+  level, and a concatenated string types every row as an error.
+- **Settlement columns are read with `createAdminClient()`**, scoped in code:
+  - `/api/seller/payout` reads with `.eq("owner_id", user.id)`;
+  - `POST /api/orders` and Flutterwave initialize read the subaccount after their own checks.
+- **Writes are guarded by triggers.** Column-level INSERT/UPDATE revokes would do nothing while the
+  table grants stand.
+  - `trg_guard_shop_insert` refuses a client-created shop that starts verified, featured, Elite,
+    rated, or with settlement details.
+  - `trg_guard_shop_elite` now also covers `rating` and `review_count`. A nested trigger
+    (`update_shop_rating`, from a review) may change only those two.
+  - The service role and admins pass both.
+- 031 also revokes `check_rate_limit()` from `anon`/`authenticated`: anyone could call it to fill
+  or reset another person's limits. Only the admin client calls it.
+- **Deploy order: code first, then 031.** Old code that selects `*` breaks the moment 031 lands.
+  Tested on a local Postgres with Supabase-like roles: public reads work, bank columns, `*` and the
+  rate-limiter call are denied, vendors can edit their own shop but can't raise their rating or set
+  bank details, and a review still updates the rating.
+
+Other fixes from the same review (2026-12-16):
+- **Phone sign-in moved to the server.** `/api/verify/phone-lookup` returned the email address of
+  the account behind any phone number, so anyone could build an address book from it. It was
+  removed. `/api/auth/phone-signin` takes phone, password and lane and signs in on the server.
+  Limits: 15 tries an hour per IP and 10 per number. Every failure gets the same 401.
+- **Bank-name lookup** (`/api/banks/resolve`, which spends the Flutterwave key) needs a signed-in
+  vendor, courier or admin, at most 20 an hour.
+- **Legacy market-run API.** `/api/foodstuff/orders` GET (the list) and `/api/foodstuff/orders/[id]`
+  PATCH are staff-only: `requireCourierOrAdmin()` in `src/lib/staff-auth.ts`. On the customer host
+  the whole API is closed (see the table above). POST still takes guest orders, by its old design;
+  it fails in production anyway, because the tables don't exist.
+- **Caps:**
+  - `/api/upload`: 120 an hour per account;
+  - the support assistant: 40 an hour per user;
+  - `email-otp/complete`: 10 tries per email and 30 per IP every 10 minutes (the code was matched
+    in the query, with no attempt count).
+- **Search input in PostgREST `.or()` filters** goes through `likeTerm()`
+  (`src/lib/postgrest-text.ts`). A comma in the search box used to add a filter of its own.
+- **Age.** The terms' minimum age (13 for a customer) is checked on the server in
+  `/api/verify/signup` (`src/lib/age.ts`). The date picker's limit is only a hint.
+- **Courier delivery counts.** The code called `increment_courier_deliveries`, a database function
+  that never existed, so `couriers.total_deliveries` stayed at 0. The count is now recounted from
+  `deliveries` with the admin client each time a delivery is marked delivered.
+- **ESLint.** `react-hooks/set-state-in-effect` is a warning, not an error. Plugin 7.1 also flags
+  setState inside functions an effect calls, which is every load-on-mount effect here. The linter
+  ignores `.claude/**` (old worktrees) and `voice-server/**`.
 
 ### Changing what's inside (customisation, migration 027)
 Decided by the user on 2026-12-10, after being told the brief excluded a "hamper builder": customers
@@ -525,6 +587,48 @@ answer 404.
 - **Tested** on 2026-12-15 against a stand-in Spitch (25 route checks; 38 browser checks with a fake
   microphone, desktop and phone, on the dev server and a production build), **never against real
   Spitch**: how well it understands each language is unverified until the key exists.
+
+#### Self-hosted voice server (`voice-server/`)
+Built on 2026-12-15 as the alternative to a Spitch account. It is **not deployed anywhere**, and its
+model code has **never run** (no GPU here). It is a small Python server (Starlette) for one NVIDIA
+GPU that answers the **same calls in the same shapes** as Spitch. So switching the store is two
+Vercel variables, with no code change:
+- `SPITCH_BASE_URL` = the server's https address;
+- `SPITCH_API_KEY` = its `VOICE_API_KEY`.
+
+Switching back is the same. **The privacy page names Spitch**, so it must be updated on the day of
+the switch.
+
+- **Models**, all Apache-2.0 or MIT, each pinned to a commit:
+  - listening: Meta's **Omnilingual ASR** (`omniASR_LLM_1B_v2`), or **NaijaVox 2.0**;
+  - translating: **MADLAD-400 3B**;
+  - speaking: **YarnGPT2** with the WavTokenizer decoder.
+
+  Together they need about 14 GB of GPU memory, so a 24 GB L4 is enough. Licences that forbid or cap
+  commercial use ruled out MMS, NLLB, OmniVoice, YarnGPT-local, XTTS and N-ATLaS.
+- **Open licence question.** YarnGPT2's speaker prompts come from the author's GitHub repo, which has
+  no licence file. They are fetched on the GPU box, never committed. Settle this before shoppers hear
+  it.
+- **Files.** The store's `forgetFiles()` lists "files" after each call. The server answers with
+  receipts: request ids only, no audio or text, kept 10 minutes. The store's clean-up therefore finds
+  and clears them, and logs no errors.
+- **Setup.** `voice-server/setup.sh` on the GPU box does all of it:
+  - writes a 600-mode `.env` with an `openssl rand -hex 32` key;
+  - builds the image and fetches about 25 GB of models;
+  - starts the server, with Caddy for HTTPS on `<ip>.sslip.io` or a Cloudflare quick tunnel;
+  - runs `voicebox.selftest`, which translates, speaks, listens and translates back in all four
+    languages, and times every step against the store's 25 s per call.
+
+  How well each language is understood is measured with `eval/evaluate.py` on recordings by native
+  speakers (`eval/PHRASES.md`); the recordings are gitignored.
+- **Tested** with stand-in engines only:
+  - 50 pytest checks of the HTTP contract;
+  - the store's own `/api/assistant/voice`, `/choose` and `/speak` routes on `next dev`, pointed at the
+    server (`SPITCH_BASE_URL=http://127.0.0.1:4556`).
+- **Kept out of Vercel** by `.vercelignore`.
+- **Cost.** An L4 on Brev is about $0.85 an hour, roughly $20 a day if always on. Spitch, at the
+  150-call cap, costs at most about $2–3 a day. The GPU saves money only at high volume or while the
+  Brev credit lasts.
 
 ### Middleware & Auth
 `src/middleware.ts` handles all route protection using Supabase SSR:
@@ -1575,6 +1679,13 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `supabase/migrations/028_itemized_boxes.sql` | Links every live line to a priced item (milk/malt in 100 g, gift lines with quantities). Data only; apply with the repricing |
 | `supabase/migrations/029_item_photos.sql` | `catalogue_items.image_url` (https only). Additive and re-runnable; safe before or after the code |
 | `supabase/migrations/030_voice.sql` | `ai_requests.task` allows `voice` and `speak`. Applied in prod (2026-12-15); on a fresh database, apply before voice goes live |
+| `voice-server/` | Self-hosted, Spitch-compatible voice server for one GPU (Omnilingual ASR, MADLAD-400, YarnGPT2). Not deployed; switching is `SPITCH_BASE_URL` + `SPITCH_API_KEY`. Its README is the operator's guide |
+| `src/lib/shop-columns.ts` | `SHOP_PUBLIC_COLUMNS`, the shop columns the public may read. Must match migration 031's grant |
+| `src/lib/staff-auth.ts` | `requireCourierOrAdmin()`, the staff check for the legacy market-run API |
+| `src/lib/age.ts` | The terms' age rule, shared by the sign-up forms and `/api/verify/signup` |
+| `src/lib/postgrest-text.ts` | `likeTerm()`: typed text made safe inside a PostgREST `.or()` filter |
+| `supabase/migrations/031_shop_settlement_private.sql` | Column grants on `shops` (bank details private), insert/rating guards, `check_rate_limit` locked to the service role. **Deploy the code first, then apply** |
+| `vercel.json` | Pins functions to `dub1`, next to the database |
 | `supabase/migrations/022_shop_image_outreach.sql` | Image-outreach send ledger — RLS enabled with no policies; one row per email actually sent. **Apply before deploying `/admin/outreach`** |
 
 ## Goals Folder Workflow

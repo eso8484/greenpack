@@ -4,6 +4,7 @@ import { shopImagesComplete } from "@/lib/utils";
 import { isFoodstuffOnly } from "@/lib/storefront-mode";
 import { getPublicPackages } from "@/lib/packages";
 import { hitSummary, searchPackages } from "@/lib/package-search";
+import { likeTerm } from "@/lib/postgrest-text";
 
 /**
  * Lightweight autocomplete endpoint for the header + hero search bars.
@@ -152,9 +153,10 @@ export async function GET(request: Request) {
       });
     }
 
-    // Supabase path. ilike pattern needs %escape% to be safe — we do a
-    // light sanitization to strip wildcards the user types in.
-    const safeQuery = normalized.replace(/[%_]/g, "\\$&");
+    // Supabase path. The text goes inside PostgREST filter strings, where a
+    // comma or bracket would add a condition of its own: likeTerm() strips
+    // those and escapes the LIKE wildcards.
+    const safeQuery = likeTerm(normalized);
 
     const { createClient } = await import("@/lib/supabase/server");
     const supabase = await createClient();

@@ -9,7 +9,6 @@ import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import OTPInput from "@/components/auth/OTPInput";
 import AuthBackdrop from "@/components/auth/AuthBackdrop";
-import { useAuth } from "@/hooks/useAuth";
 import { createClient } from "@/lib/supabase/client";
 import { adminUrl, isAdminHost, isCourierHost, isVendorHost, siteUrl, vendorUrl } from "@/lib/hosts";
 import { useStorefrontMode } from "@/components/providers/StorefrontModeProvider";
@@ -36,7 +35,6 @@ export default function LoginPage() {
       });
     }
   }, [callbackError]);
-  const { signIn } = useAuth();
   const [method, setMethod] = useState<LoginMethod>("email");
   const [form, setForm] = useState({ email: "", phone: "", password: "" });
   const [loading, setLoading] = useState(false);
@@ -48,7 +46,7 @@ export default function LoginPage() {
   const [forgotLoading, setForgotLoading] = useState(false);
   const [forgotSent, setForgotSent] = useState(false);
   const [forgotCooldownUntil, setForgotCooldownUntil] = useState<number | null>(null);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
 
   // OTP gate: when email login is used, we collect creds, validate them
   // server-side, send a 6-digit code, then require the code before the
@@ -123,22 +121,26 @@ export default function LoginPage() {
     setError("");
     setLoading(true);
 
-    let loginEmail = form.email;
+    const loginEmail = form.email;
 
+    // Phone sign-in happens on the server: it finds the account behind the
+    // number and checks the password there, so the account's email never
+    // reaches the browser (the old lookup handed it to anyone who asked).
+    let phoneRole: string | null = null;
     if (method === "phone") {
       try {
-        const res = await fetch("/api/verify/phone-lookup", {
+        const res = await fetch("/api/auth/phone-signin", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ phone: form.phone }),
+          body: JSON.stringify({ phone: form.phone, password: form.password, mode: loginMode }),
         });
-        const data = await res.json();
-        if (!data.success || !data.email) {
-          setError("No account found with this phone number");
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          setError(data.error || "That phone number and password don't match an account.");
           setLoading(false);
           return;
         }
-        loginEmail = data.email;
+        phoneRole = typeof data.role === "string" ? data.role : "customer";
       } catch {
         setError("Network error. Please try again.");
         setLoading(false);
@@ -180,13 +182,8 @@ export default function LoginPage() {
       return;
     }
 
-    // Phone login keeps its existing single-step flow.
-    const { error: signInError, role } = await signIn(loginEmail, form.password);
-    if (signInError) {
-      setError(signInError);
-      setLoading(false);
-      return;
-    }
+    // Phone sign-in keeps its single step: the server already set the session.
+    const role = phoneRole;
 
     toast.success("Welcome back!");
 

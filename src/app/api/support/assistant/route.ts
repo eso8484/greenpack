@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { rateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 const SupportAssistantRequestSchema = z.object({
   message: z.string().min(1).max(4000),
@@ -166,6 +167,10 @@ export async function POST(request: Request) {
 
     if (!user) {
       return NextResponse.json({ success: false, error: "Unauthorized" }, { status: 401 });
+    }
+    // Each message is a model call on the store's key: a fair ceiling per person.
+    if (!(await rateLimit(`support-ai:${user.id}`, 40, 3600))) {
+      return tooManyRequests("The assistant needs a short break. Please try again in a little while.");
     }
 
     const body = await request.json();

@@ -4,6 +4,8 @@
  */
 
 import type { Shop, Service, Product, Review, FoodstuffBasket, FoodstuffOrder, FoodstuffOrderStatus } from "@/types";
+import { SHOP_PUBLIC_COLUMNS } from "./shop-columns";
+import { likeTerm } from "./postgrest-text";
 
 const SUPABASE_CONFIGURED =
   !!process.env.NEXT_PUBLIC_SUPABASE_URL &&
@@ -31,10 +33,6 @@ function mapShop(row: any): Shop {
       lat: row.lat != null ? Number(row.lat) : undefined,
       lng: row.lng != null ? Number(row.lng) : undefined,
     },
-    flutterwave_subaccount_id: row.flutterwave_subaccount_id ?? null,
-    settlement_bank_code: row.settlement_bank_code ?? null,
-    settlement_account_number: row.settlement_account_number ?? null,
-    settlement_account_name: row.settlement_account_name ?? null,
     contact: {
       phone: row.contact?.phone ?? "",
       email: row.contact?.email ?? "",
@@ -154,12 +152,11 @@ export async function dbGetShops(filters?: {
   const { createClient } = await import("./supabase/server");
   const supabase = await createClient();
 
-  let dbQuery = supabase.from("shops").select("*");
+  let dbQuery = supabase.from("shops").select(SHOP_PUBLIC_COLUMNS);
 
-  if (filters?.query) {
-    dbQuery = dbQuery.or(
-      `name.ilike.%${filters.query}%,description.ilike.%${filters.query}%`
-    );
+  const queryTerm = filters?.query ? likeTerm(filters.query) : "";
+  if (queryTerm) {
+    dbQuery = dbQuery.or(`name.ilike.%${queryTerm}%,description.ilike.%${queryTerm}%`);
   }
   if (filters?.categoryIds?.length) {
     dbQuery = dbQuery.in("category_id", filters.categoryIds);
@@ -167,10 +164,9 @@ export async function dbGetShops(filters?: {
   if (filters?.verifiedOnly) dbQuery = dbQuery.eq("is_verified", true);
   if (filters?.featured) dbQuery = dbQuery.eq("is_featured", true);
   if (filters?.elite) dbQuery = dbQuery.eq("is_elite", true);
-  if (filters?.city) {
-    dbQuery = dbQuery.or(
-      `location->>city.ilike.%${filters.city}%,location->>state.ilike.%${filters.city}%`
-    );
+  const cityTerm = filters?.city ? likeTerm(filters.city) : "";
+  if (cityTerm) {
+    dbQuery = dbQuery.or(`location->>city.ilike.%${cityTerm}%,location->>state.ilike.%${cityTerm}%`);
   }
 
   // The display rule: a shop needs a thumbnail, a banner, and at least one
@@ -223,7 +219,7 @@ export async function dbGetShopById(shopId: string): Promise<Shop | null> {
   if (isUuid) {
     const { data, error } = await supabase
       .from("shops")
-      .select("*")
+      .select(SHOP_PUBLIC_COLUMNS)
       .eq("id", shopId)
       .maybeSingle();
     if (!error && data) return mapShop(data);
@@ -233,7 +229,7 @@ export async function dbGetShopById(shopId: string): Promise<Shop | null> {
 
   const { data, error } = await supabase
     .from("shops")
-    .select("*")
+    .select(SHOP_PUBLIC_COLUMNS)
     .eq("slug", shopId)
     .maybeSingle();
 

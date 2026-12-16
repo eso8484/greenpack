@@ -40,10 +40,6 @@ export interface Shop {
     lat?: number;
     lng?: number;
   };
-  flutterwave_subaccount_id?: string | null;
-  settlement_bank_code?: string | null;
-  settlement_account_number?: string | null;
-  settlement_account_name?: string | null;
   contact: {
     phone: string;
     email: string;

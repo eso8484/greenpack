@@ -9,9 +9,14 @@ import {
 } from "@/lib/foodstuff-pricing";
 import { FoodstuffCustomItem, FoodstuffOrderStatus } from "@/types/foodstuff";
 import { notifyFoodstuffOrderConfirmed } from "@/lib/termii";
+import { requireCourierOrAdmin } from "@/lib/staff-auth";
 
 export async function GET(req: NextRequest) {
   try {
+    // Every order, with names, phones and addresses: staff only.
+    const staff = await requireCourierOrAdmin();
+    if (!staff.ok) return staff.response;
+
     const { searchParams } = new URL(req.url);
     const status = searchParams.get("status") as FoodstuffOrderStatus | null;
     const customerId = searchParams.get("customerId") || undefined;

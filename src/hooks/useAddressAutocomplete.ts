@@ -34,7 +34,9 @@ export function useAddressAutocomplete(
   // Keep the latest callback in a ref so the effect runs once, not on every
   // parent re-render.
   const cbRef = useRef(onResolved);
-  cbRef.current = onResolved;
+  useEffect(() => {
+    cbRef.current = onResolved;
+  });
 
   const enabled = typeof window !== "undefined" && !!process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY;
 

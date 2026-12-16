@@ -199,6 +199,7 @@ export default function ItemPicker({
                       tabIndex={-1}
                       onMouseDown={(e) => e.preventDefault()}
                       onMouseEnter={() => setActive(index)}
+                      // eslint-disable-next-line react-hooks/refs -- pick() reads inputRef in the click handler, not during render
                       onClick={() => pick(item)}
                       className={`flex min-h-[44px] cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm ${
                         isActive ? "bg-forest/[0.06] dark:bg-ivory/[0.07]" : ""

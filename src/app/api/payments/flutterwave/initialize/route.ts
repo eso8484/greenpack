@@ -165,7 +165,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const { data: shop, error: shopError } = await supabase
+    // Admin client: the subaccount id is a settlement column, readable only
+    // with the service role (migration 031, src/lib/shop-columns.ts). The
+    // order was already read through the customer's own session above.
+    const { data: shop, error: shopError } = await createAdminClient()
       .from("shops")
       .select("id, flutterwave_subaccount_id")
       .eq("id", shopIds[0])

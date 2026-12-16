@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -57,6 +57,7 @@ function dealTagline(deal: HeroDeal): string {
 export default function HeroSection({ deals = [] }: { deals?: HeroDeal[] }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
+  const listboxId = useId();
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -142,14 +143,13 @@ export default function HeroSection({ deals = [] }: { deals?: HeroDeal[] }) {
   );
 
   // Pause auto-advance on hover, when the search is engaged, or reduced-motion.
-  const slideRef = useRef(slide);
-  slideRef.current = slide;
+  // A functional update reads the current slide without a ref.
   const halt = paused || open || reduced || slideCount <= 1;
   useEffect(() => {
     if (halt) return;
-    const id = setInterval(() => goTo(slideRef.current + 1), AUTO_ADVANCE_MS);
+    const id = setInterval(() => setSlide((s) => (s + 1) % slideCount), AUTO_ADVANCE_MS);
     return () => clearInterval(id);
-  }, [halt, goTo]);
+  }, [halt, slideCount]);
 
   // Content reveal transition per slide.
   const reveal = (on: boolean) =>
@@ -221,12 +221,15 @@ export default function HeroSection({ deals = [] }: { deals?: HeroDeal[] }) {
                     onFocus={() => setOpen(true)}
                     onKeyDown={handleKeyDown}
                     aria-label="Search shops, services and products"
+                    role="combobox"
+                    aria-controls={listboxId}
                     aria-autocomplete="list"
                     aria-expanded={open}
                   />
                 </div>
                 {open && query.trim().length > 0 && (
                   <SearchSuggestions
+                    id={listboxId}
                     query={query}
                     suggestions={suggestions}
                     isLoading={isLoading}

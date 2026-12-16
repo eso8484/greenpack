@@ -7,6 +7,7 @@ import {
   notifyFoodstuffRiderApproaching,
   notifyFoodstuffDelivered,
 } from "@/lib/termii";
+import { requireCourierOrAdmin } from "@/lib/staff-auth";
 
 interface RouteParams {
   params: Promise<{ id: string }>;
@@ -30,6 +31,10 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
 
 export async function PATCH(req: NextRequest, { params }: RouteParams) {
   try {
+    // Status changes text the customer: staff only (couriers and admins).
+    const staff = await requireCourierOrAdmin();
+    if (!staff.ok) return staff.response;
+
     const { id } = await params;
     const body = await req.json();
     const existing = await dbGetFoodstuffOrderById(id);

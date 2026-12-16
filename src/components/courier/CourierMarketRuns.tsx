@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import Image from "next/image";
 import { toast } from "sonner";
 import { FoodstuffOrder, FoodstuffCustomItem } from "@/types/foodstuff";
 import { formatPrice } from "@/lib/utils";
@@ -51,7 +50,6 @@ export function CourierMarketRuns({ courierId, courierName, courierPhone }: Cour
       ["assigned", "shopping", "goods_verified", "in_transit"].includes(o.status) &&
       (!o.shopperId || o.shopperId === courierId || !courierId)
   );
-  const completedRuns = orders.filter((o) => o.status === "delivered");
 
   const handleAcceptRun = async (order: FoodstuffOrder) => {
     setActionLoading(order.id);

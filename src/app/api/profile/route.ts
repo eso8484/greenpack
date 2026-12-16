@@ -3,9 +3,15 @@ import { createClient } from "@/lib/supabase/server";
 import { z } from "zod";
 
 const UpdateProfileSchema = z.object({
-  full_name: z.string().min(1).optional(),
-  phone: z.string().optional(),
-  avatar_url: z.string().url().optional(),
+  full_name: z.string().trim().min(1).max(100).optional(),
+  phone: z.string().trim().max(20).optional(),
+  // https only: the address is shown as a picture to other people.
+  avatar_url: z
+    .string()
+    .max(1000)
+    .url()
+    .refine((u) => u.startsWith("https://"), "Use an https address")
+    .optional(),
 });
 
 export async function GET() {

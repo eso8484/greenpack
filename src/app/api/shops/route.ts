@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { CreateShopSchema } from "@/lib/shop-schema";
 import { visibleShopCategoryIds } from "@/lib/catalog-visibility";
+import { SHOP_PUBLIC_COLUMNS } from "@/lib/shop-columns";
 
 export async function GET(request: Request) {
   try {
@@ -27,7 +28,7 @@ export async function GET(request: Request) {
 
     let dbQuery = supabase
       .from("shops")
-      .select("*", { count: "exact" });
+      .select(SHOP_PUBLIC_COLUMNS, { count: "exact" });
 
     if (visibleCategories !== null) dbQuery = dbQuery.in("category_id", visibleCategories);
     if (category) dbQuery = dbQuery.eq("category_id", category);
@@ -90,7 +91,7 @@ export async function POST(request: Request) {
     const { data, error } = await supabase
       .from("shops")
       .insert({ ...parsed.data, owner_id: user.id })
-      .select()
+      .select(SHOP_PUBLIC_COLUMNS)
       .single();
 
     if (error) throw error;

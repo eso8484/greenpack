@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useId, useRef, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useSearchSuggestions } from "@/hooks/useSearchSuggestions";
 import SearchSuggestions from "./SearchSuggestions";
@@ -16,6 +16,7 @@ export default function SearchBar({
   placeholder = "Search shops, services...",
 }: SearchBarProps) {
   const [query, setQuery] = useState("");
+  const listboxId = useId();
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -109,12 +110,15 @@ export default function SearchBar({
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
           autoComplete="off"
+          role="combobox"
+          aria-controls={listboxId}
           aria-autocomplete="list"
           aria-expanded={open}
           className="w-full pl-10 pr-4 py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-900 dark:text-white placeholder:text-gray-400 dark:placeholder:text-gray-500 focus:border-green-500 focus:outline-none focus:ring-2 focus:ring-green-200 dark:focus:ring-green-900 transition-colors"
         />
         {open && query.trim().length > 0 && (
           <SearchSuggestions
+            id={listboxId}
             query={query}
             suggestions={suggestions}
             isLoading={isLoading}

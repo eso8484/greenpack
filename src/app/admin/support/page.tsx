@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState, useRef } from "react";
 import { motion } from "framer-motion";
 
 type SupportStatus = "open" | "queued" | "assigned" | "resolved" | "closed";
@@ -66,7 +66,10 @@ export default function AdminSupportPage() {
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [messageInput, setMessageInput] = useState("");
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [knownTicketIds, setKnownTicketIds] = useState<Set<string>>(new Set());
+  // Tickets already seen, to spot newly queued ones. A ref, not state: nothing
+  // renders from it, and the old state updater set other state from inside
+  // itself, which React may run twice (doubling the "new in queue" count).
+  const knownTicketIds = useRef<Set<string>>(new Set());
 
   const selectedTicket = useMemo(
     () => tickets.find((ticket) => ticket.id === selectedTicketId) ?? null,
@@ -87,19 +90,15 @@ export default function AdminSupportPage() {
 
       const ticketData = result.data;
 
-      setKnownTicketIds((prev) => {
-        if (prev.size > 0) {
-          const newlyQueued = ticketData.filter((ticket) => ticket.status === "queued" && !prev.has(ticket.id));
-          if (newlyQueued.length > 0) {
-            setNewQueuedCount((count) => count + newlyQueued.length);
-            setNewQueuedPreview(newlyQueued.slice(0, 3).map((ticket) => ticket.id.slice(0, 8).toUpperCase()));
-          }
+      const known = knownTicketIds.current;
+      if (known.size > 0) {
+        const newlyQueued = ticketData.filter((ticket) => ticket.status === "queued" && !known.has(ticket.id));
+        if (newlyQueued.length > 0) {
+          setNewQueuedCount((count) => count + newlyQueued.length);
+          setNewQueuedPreview(newlyQueued.slice(0, 3).map((ticket) => ticket.id.slice(0, 8).toUpperCase()));
         }
-
-        const next = new Set(prev);
-        ticketData.forEach((ticket) => next.add(ticket.id));
-        return next;
-      });
+      }
+      ticketData.forEach((ticket) => known.add(ticket.id));
 
       setTickets(ticketData);
 
