@@ -1,0 +1,238 @@
+# Green Pack Delight voice server
+
+This is a self-hosted stand-in for [Spitch](https://spitch.app). It runs on a
+single NVIDIA GPU and uses open models:
+- it listens to a shopper in English, Pidgin, Hausa, Yorùbá or Igbo;
+- it translates to and from English for the shopping assistant;
+- it reads the assistant's reply back in the shopper's language.
+
+It answers the same calls the store already makes to Spitch
+(`src/lib/ai/speech.ts`), in the same shapes. To switch the store over, change two
+environment variables in Vercel; nothing in the store's code changes.
+
+**Status (2026-12-15): built, not yet run on a GPU.** Here is what has been tested
+so far, on a machine with no GPU and with stand-in engines:
+- the HTTP contract: 50 tests (`tests/`);
+- the store's own voice routes calling this server end to end.
+
+The model code follows each model's published usage but has never executed.
+The first real test is `setup.sh` on the GPU box, which ends with a self-test.
+How well the models understand each language is unknown until native speakers
+are recorded and scored (see [Evaluating](#evaluating-with-real-voices)).
+
+## The models
+
+| Job | Model | Licence | GPU memory |
+|---|---|---|---|
+| Listen | [Omnilingual ASR](https://github.com/facebookresearch/omnilingual-asr) `omniASR_LLM_1B_v2` (Meta, 1,600+ languages) | Apache-2.0 | ~6 GB |
+| Listen (alternative) | [NaijaVox 2.0](https://huggingface.co/Axiveri/NaijaVox-2.0) (Whisper large-v3 tuned on Nigerian speech) | Apache-2.0 | ~4 GB |
+| Translate | [MADLAD-400 3B](https://huggingface.co/google/madlad400-3b-mt) (Google, 400+ languages) | Apache-2.0 | ~6 GB |
+| Speak | [YarnGPT2](https://huggingface.co/saheedniyi/YarnGPT2) + the [WavTokenizer](https://github.com/jishengpeng/WavTokenizer) decoder | Apache-2.0 / MIT | ~2 GB |
+
+These were left out because their licences forbid commercial use or limit it:
+- MMS ASR and MMS TTS, NLLB-200, OmniVoice and YarnGPT-local (non-commercial);
+- XTTS and Afro-TTS (Coqui's licence);
+- N-ATLaS (at most 1,000 active users a month without a separate licence).
+
+**One licence to settle before shoppers hear it.** YarnGPT2 copies the voice
+of a short example recording (a "speaker prompt"). The example prompts come
+from the author's [GitHub repository](https://github.com/saheedniyi02/yarngpt),
+which has no licence file. The model itself is Apache-2.0. So `fetch_models.py`
+downloads the prompts on the GPU box and does not copy them into this
+repository. Before going live, do one of these:
+- ask the author for permission to use them commercially;
+- record your own speaker (that needs the WavTokenizer encoder, which isn't built yet).
+
+Everything is pinned to an exact version. Hugging Face models are pinned by commit.
+The one PyTorch checkpoint (WavTokenizer) is pinned by commit and SHA-256 and
+opened with `torch.load(weights_only=True)`. Its decoder is then re-saved as
+safetensors, so the server itself never loads a pickle.
+
+## What you need
+
+- A Linux machine with an NVIDIA GPU with 24 GB of memory (an L4 is enough;
+  the three models use about 14 GB together). Install its driver, Docker with
+  Compose v2, and the
+  [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+  Brev's GPU instances come with all of these.
+- About 60 GB of disk: the models take about 25 GB, the image about 10 GB.
+- A way for Vercel to reach the machine over HTTPS:
+  - **either** a public IP with ports 80 and 443 open, served by Caddy with a
+    free certificate. `<your-ip-with-dashes>.sslip.io` gives you a name for the
+    IP without setting up any DNS. On Brev this depends on the cloud behind the
+    instance; I couldn't check which instance types allow opening ports;
+  - **or** a Cloudflare quick tunnel, which works anywhere but gets a new
+    address every time it restarts. It's fine for trying the server, not for shoppers.
+
+  Brev's own tunnels make the visitor log in through a browser, so Vercel can't use them.
+
+**Cost.** An L4 on Brev costs about $0.85 an hour, roughly $20 a day if left on.
+Spitch, capped at the store's 150 voice calls a day, costs at most about $2–3 a
+day. The GPU therefore saves money only at high volume. For now it runs on the
+Brev credit. On Brev, `/home/ubuntu/workspace` survives stopping the instance
+but not deleting it, and Brev may stop and then delete instances once the
+credit runs out. Keep this folder and `models/` in the workspace.
+
+## Setting it up
+
+On the GPU box:
+
+```bash
+git clone https://github.com/eso8484/greenpack.git   # or copy just voice-server/ across
+cd greenpack/voice-server
+./setup.sh --domain 203-0-113-7.sslip.io    # your IP with dashes; or: ./setup.sh --tunnel
+```
+
+`setup.sh` does the following:
+1. Writes `.env` with a new random key (`VOICE_API_KEY`). Only your user can read the file.
+2. Builds the image. The first build downloads PyTorch and CUDA libraries, several GB.
+3. Fetches the models into `./models`, about 25 GB. Add `--all-models` to also fetch NaijaVox for the evaluation.
+4. Starts the server, plus Caddy or the tunnel.
+5. Runs the self-test. In each language it translates an English shopping
+   sentence, reads it out, listens to that audio and translates it back, and it
+   times every step. The audio goes to `selftest-out/` so a person can listen to it.
+
+Run the self-test again at any time, from this folder (it reads the key from `.env`):
+
+```bash
+python3 -m voicebox.selftest --url https://203-0-113-7.sslip.io
+```
+
+**The 25-second rule.** The store gives each call to the voice server 25
+seconds. The self-test flags any slower step. Replies are short, and the reply
+is generated a sentence at a time with the sentences batched together, so an
+L4 should be well inside that. This is unmeasured: watch the numbers on the first run.
+
+## Switching the store to it
+
+1. In Vercel (Settings → Environment Variables, Production), set:
+   - `SPITCH_BASE_URL` to `https://<your-domain>`;
+   - `SPITCH_API_KEY` to the `VOICE_API_KEY` from `.env`.
+2. Redeploy. An environment change only reaches new deployments.
+3. Update the privacy page. It names Spitch as the company that hears
+   shoppers' voices, and that stops being true.
+
+To switch back, restore Spitch's values, or remove `SPITCH_API_KEY` to hide
+voice altogether, and redeploy.
+
+**When the box is off, hide voice.** A stopped server makes the store say "We
+couldn't hear that just now", and the microphone stays visible. If the GPU will
+be off for a while (for example, to save credit), remove `SPITCH_API_KEY` in
+Vercel so the microphone disappears.
+
+## Evaluating with real voices
+
+Use [`eval/PHRASES.md`](eval/PHRASES.md) to record two or three native speakers
+per language, then score each listener:
+
+```bash
+./setup.sh --all-models          # once, so NaijaVox is there too
+docker compose run --rm -v "$PWD/eval:/eval" voice \
+    python /eval/evaluate.py /eval/recordings --engines omnilingual,naijavox --translate --csv /eval/results.csv
+```
+
+It reports word and character error rates per language, with and without tone
+marks. With `--translate`, it also prints what each transcript means in English
+next to what the speaker meant, which is what matters for the shop. Choose the
+listener with `ASR_ENGINE` in `.env`, then run `docker compose up -d`.
+
+## Running it
+
+```bash
+docker compose ps                       # running? healthy?
+docker compose logs -f voice            # one line per call: task, language, seconds, timings — never words
+docker compose restart voice            # reloads .env (models take a few minutes to load)
+docker compose --profile caddy up -d    # after a reboot, with Caddy (or --profile tunnel)
+docker compose down                     # stop everything (the models stay in ./models)
+git pull && docker compose build && docker compose up -d     # update
+```
+
+## Settings (`.env`)
+
+| Variable | Default | |
+|---|---|---|
+| `VOICE_API_KEY` | (made by setup.sh) | The key the store sends. At least 32 characters, or the server won't start |
+| `ASR_ENGINE` | `omnilingual` | `omnilingual`, `naijavox` or `stub` |
+| `MT_ENGINE` / `TTS_ENGINE` | `madlad` / `yarngpt` | or `stub` |
+| `OMNI_MODEL` | `omniASR_LLM_1B_v2` | `omniASR_LLM_3B_v2` is more accurate and uses ~10 GB |
+| `OMNI_LANG_EN` / `NAIJAVOX_LANG_EN` | `eng_Latn` / `en` | What the store's English button means. The Pidgin codes (`pcm_Latn` / `pcm`) write Pidgin as Pidgin |
+| `TTS_VOICE_EN` … `TTS_VOICE_IG` | `idera`, `hausa_female1`, `yoruba_female2`, `igbo_female2` | YarnGPT2 voices (list below). The store sends Spitch voice names, which are ignored |
+| `TTS_BATCH` | `8` | Pieces of a reply spoken together in one batch (a reply is cut at about 120 characters) |
+| `BUSY_WAIT_SECONDS` | `10` | How long a call waits for its model before answering 429 (the store says "Voice is busy"). Each model takes one job at a time, so listening never waits behind speaking |
+| `MAX_AUDIO_SECONDS` | `32` | The longest recording accepted (Omnilingual stops at 40) |
+| `VOICE_DOMAIN` | | The host name Caddy serves |
+
+The voices are:
+- English: azeez, chinenye, emma, idera, joke, jude, onye, osagie, regina, remi, saheed, tayo, umar, zainab;
+- Hausa: hausa_female1 (the same file as hausa_female2), hausa_male1, hausa_male2;
+- Yorùbá: yoruba_female1, yoruba_female2, yoruba_male1, yoruba_male2, yoruba_male3;
+- Igbo: igbo_female1, igbo_female2, igbo_male2.
+
+The model card lists, from most to least stable:
+- yoruba_male2, yoruba_female2, yoruba_female1;
+- igbo_female2, igbo_male2, igbo_female1;
+- hausa_female1, hausa_female2, hausa_male2, hausa_male1.
+
+## The API
+
+All of these except `/health` need `Authorization: Bearer <VOICE_API_KEY>`.
+
+| Call | Takes | Returns |
+|---|---|---|
+| `POST /v1/transcriptions` | multipart: `content` (16-bit PCM WAV, 8–48 kHz, mono or stereo, ≤ 32 s), `language` (`en`/`ha`/`yo`/`ig`), `special_words` (accepted, not used yet) | `{"request_id", "text", "language", "duration"}` |
+| `POST /v1/translate` | `{"text", "source", "target"}` | `{"request_id", "text", "source", "target"}` |
+| `POST /v1/speech` | `{"text", "language", "format": "mp3"\|"wav", "bitrate": "64k"}` | MP3 (or 24 kHz WAV) |
+| `GET /v1/files?limit&cursor` | | `{"items": [{"file_id", "request_id"}], "next_cursor"}` |
+| `DELETE /v1/files/{id}` | | 204 |
+| `GET /v1/status` | | the engines, the device, which models are busy |
+| `GET /health` | | `{"status": "ok"}`, or 503 while loading |
+
+These are the error statuses. The store already turns each into its own message,
+and never shows this server's wording.
+
+| Status | Meaning |
+|---|---|
+| 401 | Bad key |
+| 413 | Too large or too long |
+| 415 | Not a 16-bit WAV, or not JSON |
+| 422 | Too short, silent, or nothing to read out |
+| 400 | Any other bad input |
+| 429 | Busy, with `Retry-After` |
+
+**Nothing is kept.**
+- Recordings stay in memory: the upload is never written to a temporary file.
+- The log records sizes and timings, never words.
+- After each call the store lists the provider's "files" and deletes its own,
+  because Spitch stores the audio. This server has no audio to store. Its list
+  holds only the request ids of recent listening and speaking calls (no audio,
+  no text), for ten minutes, so that clean-up step finds what it looks for and
+  finishes quietly.
+
+## Working on it
+
+The tests need no GPU and none of the model libraries:
+
+```bash
+pip install starlette uvicorn python-multipart httpx numpy scipy pytest
+python3 -m pytest -q
+```
+
+To run the server locally with stand-in engines (they return "stub transcript …" and a tone):
+
+```bash
+VOICE_API_KEY=$(openssl rand -hex 32) ASR_ENGINE=stub MT_ENGINE=stub TTS_ENGINE=stub \
+  HOST=127.0.0.1 PORT=4556 python3 -m voicebox
+```
+
+Then point a local `next dev` at it with `SPITCH_BASE_URL=http://127.0.0.1:4556` and
+`SPITCH_API_KEY` set to the same key.
+
+## Acknowledgements
+
+This project uses the universal romanizer software 'uroman' written by Ulf
+Hermjakob, USC Information Sciences Institute (2015-2020). It also uses:
+- YarnGPT2 by Saheed Azeez;
+- WavTokenizer by Shengpeng Ji et al., through the decoder code packaged in OuteTTS 0.2.3 (Apache-2.0);
+- Meta's Omnilingual ASR and fairseq2;
+- Google's MADLAD-400;
+- NaijaVox by Axiveri.

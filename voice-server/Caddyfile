@@ -1,0 +1,36 @@
+# HTTPS in front of the voice server (docker compose --profile caddy).
+# Caddy gets the certificate from Let's Encrypt by itself; ports 80 and 443
+# must be open to the internet. VOICE_DOMAIN comes from .env, e.g.
+# <your-ip-with-dashes>.sslip.io, which points at your IP with no DNS to set up.
+
+{
+	admin off
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 2m
+		}
+	}
+}
+
+{$VOICE_DOMAIN} {
+	request_body {
+		max_size 5MB
+	}
+
+	@api path /health /v1/*
+	handle @api {
+		reverse_proxy voice:8000 {
+			transport http {
+				response_header_timeout 90s
+			}
+		}
+	}
+
+	handle {
+		respond 404
+	}
+
+	header -Server
+}

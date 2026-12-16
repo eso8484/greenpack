@@ -1,0 +1,8 @@
+.env
+models
+eval/recordings
+eval/results*
+selftest-out
+tests
+**/__pycache__
+.pytest_cache

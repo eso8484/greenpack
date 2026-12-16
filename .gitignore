@@ -44,3 +44,12 @@ next-env.d.ts
 
 # browser-automation artifacts (console logs, page snapshots)
 .playwright-mcp/
+
+# self-hosted voice server (voice-server/): its key, model weights, people's voices
+!voice-server/.env.example
+voice-server/models/
+voice-server/eval/recordings/
+voice-server/eval/results*.csv
+voice-server/selftest-out/
+__pycache__/
+.pytest_cache/

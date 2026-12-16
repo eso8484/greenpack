@@ -1,0 +1,33 @@
+# The voice server's Python packages, for Python 3.12 on Linux with CUDA 12.6.
+# The Dockerfile installs torch/torchaudio from PyTorch's cu126 index first,
+# then this file with Meta's fairseq2 index (pt2.8.0/cu126) as an extra index,
+# then outetts 0.2.3 with --no-deps (only its WavTokenizer decoder is used).
+#
+# Versions are pinned where the parts must agree: fairseq2 0.6 needs
+# torch 2.8, numpy 1.x and huggingface-hub 0.x; transformers 4.57 needs
+# tokenizers 0.22. Everything else resolves at build time; the build prints
+# `pip freeze` so a working set can be recorded.
+
+torch==2.8.0
+torchaudio==2.8.0
+fairseq2==0.6
+omnilingual-asr==0.2.0
+transformers==4.57.6
+tokenizers==0.22.2
+huggingface-hub==0.36.2
+safetensors==0.6.2
+numpy==1.26.4
+scipy==1.17.1
+sentencepiece==0.2.3
+
+# YarnGPT2's text handling and WavTokenizer's decoder
+uroman==1.3.1.1
+inflect==7.6.0
+einops==0.8.2
+pyyaml==6.0.5
+
+# The HTTP server (the versions the tests ran against)
+starlette==1.6.0
+anyio==4.15.1
+uvicorn==0.53.0
+python-multipart==0.0.32

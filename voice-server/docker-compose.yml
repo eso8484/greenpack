@@ -1,0 +1,66 @@
+# The voice server, and two optional ways to reach it from the internet:
+#
+#   docker compose up -d                      the server only, on 127.0.0.1:8000
+#   docker compose --profile caddy up -d      + HTTPS on ports 80/443 (needs VOICE_DOMAIN)
+#   docker compose --profile tunnel up -d     + a temporary Cloudflare quick tunnel
+#
+# setup.sh does all of this; see README.md.
+
+name: greenpack-voice
+
+services:
+  voice:
+    build: .
+    image: greenpack-voice:latest
+    restart: unless-stopped
+    env_file: .env
+    user: "${VOICE_UID:-1000}:${VOICE_GID:-1000}"
+    volumes:
+      - ./models:/models
+    ports:
+      - "127.0.0.1:8000:8000"
+    shm_size: "2gb"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2.11.9
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      - voice
+    environment:
+      VOICE_DOMAIN: "${VOICE_DOMAIN:-}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.0
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    depends_on:
+      - voice
+    command: ["tunnel", "--no-autoupdate", "--url", "http://voice:8000"]
+
+volumes:
+  caddy-data:
+  caddy-config:

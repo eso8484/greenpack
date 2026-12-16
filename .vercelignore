@@ -1,0 +1,2 @@
+# The voice server runs on its own GPU machine, not on Vercel.
+voice-server
