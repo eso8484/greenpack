@@ -159,7 +159,7 @@ supabase/
   └── 028_itemized_boxes.sql                       # every live line linked (milk/malt per 100 g, gift lines with quantities) — apply WITH the repricing
   └── 029_item_photos.sql                          # catalogue_items.image_url (https only) — item photos (applied in prod)
   └── 030_voice.sql                                # ai_requests.task allows 'voice' and 'speak' (applied in prod)
-  └── 031_shop_settlement_private.sql              # shops: bank details hidden from the public, privileged columns guarded — deploy the code FIRST
+  └── 031_shop_settlement_private.sql              # shops: bank details hidden from the public, privileged columns guarded — deploy the code FIRST (applied in prod)
 ```
 
 `src/lib/vendor-identity.ts` — the one home for the split vendor/customer identity rule (see
@@ -383,6 +383,14 @@ details of the 5 shops that had them, straight from PostgREST. RLS chooses rows,
   Tested on a local Postgres with Supabase-like roles: public reads work, bank columns, `*` and the
   rate-limiter call are denied, vendors can edit their own shop but can't raise their rating or set
   bank details, and a review still updates the rating.
+- **Applied to production on 2026-12-16**, after the code went live (`fdbb5f4`), and recorded as
+  `20261216081611`. Checked afterwards with the anon key:
+  - the public columns answer 200;
+  - bank columns, `*`, a filter on a bank column and the rate-limiter call all answer 401;
+  - every storefront page and API still answers 200.
+
+  Undo would be: grant `select` on `shops` back to anon/authenticated, drop
+  `trg_guard_shop_insert`, restore the 018 trigger columns, and re-grant `check_rate_limit`.
 
 Other fixes from the same review (2026-12-16):
 - **Phone sign-in moved to the server.** `/api/verify/phone-lookup` returned the email address of
@@ -407,6 +415,10 @@ Other fixes from the same review (2026-12-16):
 - **Courier delivery counts.** The code called `increment_courier_deliveries`, a database function
   that never existed, so `couriers.total_deliveries` stayed at 0. The count is now recounted from
   `deliveries` with the admin client each time a delivery is marked delivered.
+- **Storage.** Two public buckets that this app doesn't use, `mutiny-photos` and `mutiny-cards`
+  (created 2026-05-16, empty), let anyone upload anonymously. Their two INSERT policies ("Public can
+  upload photos", "Service can upload cards") were dropped on 2026-12-16; their read policies remain.
+  The service role bypasses RLS, so a server that uploads there with it is unaffected.
 - **ESLint.** `react-hooks/set-state-in-effect` is a warning, not an error. Plugin 7.1 also flags
   setState inside functions an effect calls, which is every load-on-mount effect here. The linter
   ignores `.claude/**` (old worktrees) and `voice-server/**`.
@@ -1684,7 +1696,7 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `src/lib/staff-auth.ts` | `requireCourierOrAdmin()`, the staff check for the legacy market-run API |
 | `src/lib/age.ts` | The terms' age rule, shared by the sign-up forms and `/api/verify/signup` |
 | `src/lib/postgrest-text.ts` | `likeTerm()`: typed text made safe inside a PostgREST `.or()` filter |
-| `supabase/migrations/031_shop_settlement_private.sql` | Column grants on `shops` (bank details private), insert/rating guards, `check_rate_limit` locked to the service role. **Deploy the code first, then apply** |
+| `supabase/migrations/031_shop_settlement_private.sql` | Column grants on `shops` (bank details private), insert/rating guards, `check_rate_limit` locked to the service role. **Deploy the code first, then apply.** Applied in prod 2026-12-16 (`20261216081611`) |
 | `vercel.json` | Pins functions to `dub1`, next to the database |
 | `supabase/migrations/022_shop_image_outreach.sql` | Image-outreach send ledger — RLS enabled with no policies; one row per email actually sent. **Apply before deploying `/admin/outreach`** |
 
