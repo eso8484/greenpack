@@ -7,6 +7,7 @@ import { isChangeable } from "@/lib/customisation";
 import { getStoreSettings } from "@/lib/store-settings";
 import { assistantAvailable } from "@/lib/ai/config";
 import PackageDetail from "@/components/packages/PackageDetail";
+import { packageJsonLd, jsonLdText } from "@/lib/package-jsonld";
 
 type Params = {
   params: Promise<{ slug: string }>;
@@ -49,16 +50,22 @@ export default async function PackagePage({ params, searchParams }: Params) {
   // Prices come from the database alone — the seed fallback prices nothing.
   const pricedItems = catalogue.fromDatabase ? catalogue.items.filter(isChangeable) : [];
 
+  const photos = itemPhotoMap(catalogue.items);
+  const jsonLd = packageJsonLd(pkg, photos);
+
   return (
-    <PackageDetail
-      pkg={pkg}
-      initialSize={typeof size === "string" ? size : undefined}
-      catalogue={pricedItems}
-      itemPhotos={itemPhotoMap(catalogue.items)}
-      customisationEnabled={settings.customisationEnabled && pricedItems.length > 0}
-      assistantOn={assistantOn}
-      editLineId={typeof edit === "string" ? edit : undefined}
-      fromAssistant={draft === "1"}
-    />
+    <>
+      {jsonLd && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLdText(jsonLd) }} />}
+      <PackageDetail
+        pkg={pkg}
+        initialSize={typeof size === "string" ? size : undefined}
+        catalogue={pricedItems}
+        itemPhotos={photos}
+        customisationEnabled={settings.customisationEnabled && pricedItems.length > 0}
+        assistantOn={assistantOn}
+        editLineId={typeof edit === "string" ? edit : undefined}
+        fromAssistant={draft === "1"}
+      />
+    </>
   );
 }

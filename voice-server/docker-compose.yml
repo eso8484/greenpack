@@ -1,6 +1,9 @@
 # The voice server, and two optional ways to reach it from the internet:
 #
 #   docker compose up -d                      the server only, on 127.0.0.1:8000
+#                                             (VOICE_BIND=<address> in .env listens there
+#                                             instead: a Brev machine's mesh address, for
+#                                             a Brev secure link; see README.md)
 #   docker compose --profile caddy up -d      + HTTPS on ports 80/443 (needs VOICE_DOMAIN)
 #   docker compose --profile tunnel up -d     + a temporary Cloudflare quick tunnel
 #
@@ -18,7 +21,7 @@ services:
     volumes:
       - ./models:/models
     ports:
-      - "127.0.0.1:8000:8000"
+      - "${VOICE_BIND:-127.0.0.1}:8000:8000"
     shm_size: "2gb"
     security_opt:
       - no-new-privileges:true

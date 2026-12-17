@@ -30,6 +30,10 @@ npm run dev        # Start dev server (Turbopack)
 npm run build      # Production build
 npm run start      # Start production server
 npm run lint       # ESLint
+npm run smoke      # Read-only checks of the live site (pages, redirects, closed APIs, headers,
+                   # admin host 404s, private shop columns). `npm run smoke -- <url>` for another
+                   # host; `node --env-file=.env.local scripts/smoke.mjs` adds the database checks;
+                   # SMOKE_VOICE_URL=https://… adds the voice server. Exit code 1 on any failure
 ```
 
 ## Project Structure
@@ -551,7 +555,7 @@ broken. An empty ask opens the guided questions. The dialog's code still loads o
 Built on 2026-12-15, the first idea from the AI proposal: a shopper **says** what they need, in
 English or Pidgin, Hausa, Yorùbá or Igbo, and hears the answer back in the same language. **Not live
 yet**: the code and migration 030 are in production, but no `SPITCH_API_KEY` is set, so nothing
-shows. Voice is **available only
+shows. The self-hosted server (below) is running and waits only for the Vercel variables. Voice is **available only
 when the assistant is AND `SPITCH_API_KEY` is set** (`speechConfig()` / `voiceAvailable()` in
 `src/lib/ai/speech.ts`); without the key no "Say it" renders and `/api/assistant/voice` and `/speak`
 answer 404.
@@ -601,46 +605,80 @@ answer 404.
   Spitch**: how well it understands each language is unverified until the key exists.
 
 #### Self-hosted voice server (`voice-server/`)
-Built on 2026-12-15 as the alternative to a Spitch account. It is **not deployed anywhere**, and its
-model code has **never run** (no GPU here). It is a small Python server (Starlette) for one NVIDIA
-GPU that answers the **same calls in the same shapes** as Spitch. So switching the store is two
-Vercel variables, with no code change:
+Built on 2026-12-15 as the alternative to a Spitch account. It is a small Python server (Starlette)
+for one NVIDIA GPU that answers the **same calls in the same shapes** as Spitch, so switching the
+store is Vercel variables with no code change:
 - `SPITCH_BASE_URL` = the server's https address;
-- `SPITCH_API_KEY` = its `VOICE_API_KEY`.
+- `SPITCH_API_KEY` = its `VOICE_API_KEY`;
+- `SPITCH_TIMEOUT_MS=50000` (see the timings below; unset, it is the 25 s chosen for Spitch).
 
-Switching back is the same. **The privacy page names Spitch**, so it must be updated on the day of
-the switch.
+Switching back is the same. **The privacy page follows by itself**: it names Spitch only while
+`SPITCH_BASE_URL` is Spitch's (`speechService()` in `src/lib/ai/speech-service.ts`), and otherwise
+says recordings go to our own server rented in the United States from Massed Compute through NVIDIA
+Brev. **If the machine moves to another provider or country, change that sentence.**
+
+**Running since 2026-12-17 on NVIDIA Brev, not yet switched on for shoppers** (the store still has
+no `SPITCH_API_KEY`). The machine is an RTX A6000 48 GB from Massed Compute (Kansas City), $0.61 an
+hour, paid from the owner's Brev credit, which expires on 2027-03-31. Always on, it lasts until about
+late February 2027; an A4000 from Hyperstack ($0.18 an hour) would reach March, but it failed to
+provision twice. An L4 ran the first tests and was deleted. Massed Compute and Hyperstack instances
+can't be stopped, only deleted, and deleting loses the disk with the models.
 
 - **Models**, all Apache-2.0 or MIT, each pinned to a commit:
   - listening: Meta's **Omnilingual ASR** (`omniASR_LLM_1B_v2`), or **NaijaVox 2.0**;
   - translating: **MADLAD-400 3B**;
   - speaking: **YarnGPT2** with the WavTokenizer decoder.
 
-  Together they need about 14 GB of GPU memory, so a 24 GB L4 is enough. Licences that forbid or cap
-  commercial use ruled out MMS, NLLB, OmniVoice, YarnGPT-local, XTTS and N-ATLaS.
+  Together they use about 12 GB of GPU memory (measured on an L4 and the A6000). MADLAD needs
+  bfloat16, so a T4 won't do. Licences that forbid or cap commercial use ruled out MMS, NLLB,
+  OmniVoice, YarnGPT-local, XTTS and N-ATLaS.
 - **Open licence question.** YarnGPT2's speaker prompts come from the author's GitHub repo, which has
   no licence file. They are fetched on the GPU box, never committed. Settle this before shoppers hear
   it.
+- **Reaching it.** A Brev secure link (`https://<name>-<instance>.gobrev.dev`, through Cloudflare),
+  with "Disable authentication" ticked: the server's own key still guards every call but `/health`.
+  The link reaches the machine over Brev's mesh (`wt0`), so the server listens there: `VOICE_BIND` in
+  `.env`, kept current at boot by `brev-start.sh` (a systemd service on the box). Caddy and sslip.io
+  didn't work on Massed Compute: its own firewall blocks 80/443, so Let's Encrypt never reached Caddy.
+  Cloudflare answers error 1010 to Python's default `Python-urllib` agent. Node's `fetch` (the store)
+  passes, and the self-test sends its own agent name.
+- **Getting it running** needed four fixes, all in the repo:
+  - Python 3.11, because omnilingual-asr allows at most 3.12;
+  - `pyarrow==22.0.0`, because pyarrow 24+ needs NumPy 2, which fairseq2 0.6 can't use;
+  - speaker files write durations as text (`_seconds()`);
+  - `TTS_BATCH=1`, because batched sentences cut Yorùbá short.
+- **Speed.** Speaking is one model step per audio token (~75 per second of speech). Launched one
+  kernel at a time it was CPU-bound: 50–60 ms a token behind the A6000's 2016 Xeon. `GraphDecoder`
+  in `engines/yarngpt.py` records the whole step (model, repetition penalty, greedy pick) once as a
+  CUDA graph over a fixed 4,096-token cache, and replays it at 12 ms a token. Token for token, it
+  gives the same output as transformers' `generate` on the same cache, in all four languages.
+  `TTS_CUDA_GRAPHS=off` goes back to `generate`. Measured through the link:
+  - listening: 2–4 s;
+  - translating: 1–3 s, or 7 s for 500 characters;
+  - speaking: about 0.06 s a character, so 8–12 s for 150–200 characters, and 31–33 s for 500.
+
+  The longest spoken reply is ~580 characters (reply ≤ 420 plus follow-up ≤ 160), more once
+  translated. Hence `SPITCH_TIMEOUT_MS` (`speechConfig()`: 25 s unless set, at most 55 s, because the
+  voice and speak routes stop at 60).
+- **Quality is unmeasured.** In the self-test (the server reads a sentence out, then listens to its
+  own audio), Hausa comes back nearly word for word. English, Yorùbá and Igbo come back garbled, and
+  MADLAD makes mistakes ("Good evening" became the Yorùbá for "eleventh day"). Native speakers must
+  judge it before go-live: `eval/evaluate.py` scores recordings made from `eval/PHRASES.md` (the
+  recordings are gitignored).
 - **Files.** The store's `forgetFiles()` lists "files" after each call. The server answers with
   receipts: request ids only, no audio or text, kept 10 minutes. The store's clean-up therefore finds
   and clears them, and logs no errors.
-- **Setup.** `voice-server/setup.sh` on the GPU box does all of it:
-  - writes a 600-mode `.env` with an `openssl rand -hex 32` key;
-  - builds the image and fetches about 25 GB of models;
-  - starts the server, with Caddy for HTTPS on `<ip>.sslip.io` or a Cloudflare quick tunnel;
-  - runs `voicebox.selftest`, which translates, speaks, listens and translates back in all four
-    languages, and times every step against the store's 25 s per call.
-
-  How well each language is understood is measured with `eval/evaluate.py` on recordings by native
-  speakers (`eval/PHRASES.md`); the recordings are gitignored.
-- **Tested** with stand-in engines only:
-  - 50 pytest checks of the HTTP contract;
-  - the store's own `/api/assistant/voice`, `/choose` and `/speak` routes on `next dev`, pointed at the
-    server (`SPITCH_BASE_URL=http://127.0.0.1:4556`).
+- **Setup.** `voice-server/setup.sh` writes a 600-mode `.env` with an `openssl rand -hex 32` key,
+  builds the image, fetches about 25 GB of models, starts the server (with Caddy, a quick tunnel, or
+  neither), and runs `voicebox.selftest`. The README's "On NVIDIA Brev" section covers the rest.
+- **Tested:**
+  - 51 pytest checks of the HTTP contract (2 need ffmpeg);
+  - the store's voice routes against stand-in engines on `next dev`;
+  - the self-test on the A6000, all steps passing, through the public link;
+  - `npm run smoke` with `SMOKE_VOICE_URL`, 44/44.
 - **Kept out of Vercel** by `.vercelignore`.
-- **Cost.** An L4 on Brev is about $0.85 an hour, roughly $20 a day if always on. Spitch, at the
-  150-call cap, costs at most about $2–3 a day. The GPU saves money only at high volume or while the
-  Brev credit lasts.
+- **Cost compared.** Spitch, at the 150-call cap, costs at most about $2–3 a day. An always-on GPU
+  ($14.60 a day for the A6000) saves money only at high volume, or while there is credit to spend.
 
 ### Middleware & Auth
 `src/middleware.ts` handles all route protection using Supabase SSR:
@@ -1632,6 +1670,7 @@ AI_DAILY_LIMIT= / AI_GLOBAL_DAILY_LIMIT=   # Per person per task per 24 h (20) /
 AI_CLIENT_SALT=                    # Optional HMAC key for guest keys (defaults to the service-role key)
 SPITCH_API_KEY=                    # Voice ordering (Spitch) — server-only. Unset = no "Say it" anywhere; voice routes 404
 SPITCH_BASE_URL=                   # Defaults to https://api.spitch.app
+SPITCH_TIMEOUT_MS=                 # Per voice call (default 25000, at most 55000). 50000 for the self-hosted server
 VOICE_DAILY_LIMIT=                 # Voice listening + speaking calls per 24 h for the whole store (default 150)
 ADMIN_GATE_SECRET=                 # The admin console's door key — server-only, NEVER prefix with
                                    # NEXT_PUBLIC_ (that inlines it into the client bundle). Unset, the
@@ -1686,12 +1725,15 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `src/lib/ai/speech.ts` | Voice: the Spitch calls (listen, translate, speak, delete files), the store-wide voice cap, the read-aloud token |
 | `src/lib/wav.ts` / `src/lib/record-voice.ts` | WAV encode, parse and peak (client-safe; the server's check too) / browser recording → 16 kHz mono WAV |
 | `scripts/generate-package-seed.mjs` / `scripts/assistant-evals.mjs` | SQL seed for 027 from the TS data / the assistant's scenario evals |
+| `scripts/smoke.mjs` | `npm run smoke` — read-only checks of a deployed site. Writes nothing: its one write probe PATCHes an order id that can't exist |
+| `src/lib/ai/speech-service.ts` | `speechService()`: `"spitch"` unless `SPITCH_BASE_URL` points somewhere other than spitch.app. The privacy page reads it to name the service the store really uses |
+| `src/lib/package-jsonld.ts` | schema.org `Product` for `/packages/[slug]` (Offer, or AggregateOffer across sizes, in NGN). None for a package with no priced size |
 | `supabase/migrations/026_orders_server_writes.sql` | Customers can't write orders directly. **Deploy the code first, then apply** |
 | `supabase/migrations/027_customisation_and_assistant.sql` | Catalogue, links, snapshot column, switches, AI ledger. Additive — safe before the code |
 | `supabase/migrations/028_itemized_boxes.sql` | Links every live line to a priced item (milk/malt in 100 g, gift lines with quantities). Data only; apply with the repricing |
 | `supabase/migrations/029_item_photos.sql` | `catalogue_items.image_url` (https only). Additive and re-runnable; safe before or after the code |
 | `supabase/migrations/030_voice.sql` | `ai_requests.task` allows `voice` and `speak`. Applied in prod (2026-12-15); on a fresh database, apply before voice goes live |
-| `voice-server/` | Self-hosted, Spitch-compatible voice server for one GPU (Omnilingual ASR, MADLAD-400, YarnGPT2). Not deployed; switching is `SPITCH_BASE_URL` + `SPITCH_API_KEY`. Its README is the operator's guide |
+| `voice-server/` | Self-hosted, Spitch-compatible voice server for one GPU (Omnilingual ASR, MADLAD-400, YarnGPT2). Running on a Brev A6000 since 2026-12-17, not yet switched on; switching is `SPITCH_BASE_URL` + `SPITCH_API_KEY` + `SPITCH_TIMEOUT_MS`. Its README is the operator's guide |
 | `src/lib/shop-columns.ts` | `SHOP_PUBLIC_COLUMNS`, the shop columns the public may read. Must match migration 031's grant |
 | `src/lib/staff-auth.ts` | `requireCourierOrAdmin()`, the staff check for the legacy market-run API |
 | `src/lib/age.ts` | The terms' age rule, shared by the sign-up forms and `/api/verify/signup` |

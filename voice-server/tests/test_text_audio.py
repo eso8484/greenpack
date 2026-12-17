@@ -73,3 +73,15 @@ def test_yarn_words_match_the_authors_processing():
 
 def test_strip_tags():
     assert strip_tags("<|pcm|> hello <|notimestamps|>world") == "hello world"
+
+
+def test_speaker_durations_accept_text_and_numbers():
+    # YarnGPT2's published speaker files write durations as text ("1.00").
+    from voicebox.engines.yarngpt import _seconds
+
+    assert _seconds("1.00") == 1.0
+    assert _seconds(" 0.52 ") == 0.52
+    assert _seconds(0.5) == 0.5
+    assert _seconds(2) == 2.0
+    for bad in (None, "", "soon", True, -1, 120, [1.0]):
+        assert _seconds(bad) is None

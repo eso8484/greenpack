@@ -121,4 +121,5 @@ def load_tts(settings: Settings, device: str) -> TTS:
         device=device,
         voices=dict(settings.voices),
         batch=settings.tts_batch,
+        cuda_graphs=settings.tts_cuda_graphs,
     )

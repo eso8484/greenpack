@@ -397,7 +397,7 @@ export default function VoiceRecorder({
         </p>
       )}
       <p className="mt-6 max-w-md text-[11px] leading-relaxed text-ink-muted dark:text-ivory/50">
-        Your recording is turned into text by Spitch, a Nigerian speech service, then deleted. We never keep it.
+        Your recording is turned into text by our speech service, then deleted. We never keep it.
       </p>
     </div>
   );

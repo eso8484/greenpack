@@ -99,5 +99,5 @@ elif [ "$TUNNEL" = 1 ]; then
   say "tunnel address: ${url:-not ready yet; run: docker compose logs tunnel | grep trycloudflare}"
   echo "  It changes every time the tunnel restarts: fine for trying, not for shoppers."
 else
-  say "the server answers on 127.0.0.1:8000 only. Re-run with --domain or --tunnel to reach it from the store."
+  say "the server answers on 127.0.0.1:8000 only. Re-run with --domain or --tunnel, or on Brev see \"On NVIDIA Brev\" in README.md, to reach it from the store."
 fi

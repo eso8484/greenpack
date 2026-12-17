@@ -1,7 +1,9 @@
 # The voice server: Omnilingual ASR + MADLAD-400 + YarnGPT2 on one NVIDIA GPU.
 # Model weights are not in the image: they live in ./models (setup.sh fetches them).
 
-FROM python:3.12-slim-bookworm AS build
+# Python 3.11, not 3.12: omnilingual-asr 0.2.0 declares Requires-Python "<=3.12",
+# which pip reads as excluding every 3.12.x patch release (3.12.1 > 3.12).
+FROM python:3.11-slim-bookworm AS build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 # A compiler for kenlm (an Omnilingual dependency that ships as source only).
 RUN apt-get update \
@@ -17,7 +19,7 @@ RUN pip install --index-url https://download.pytorch.org/whl/cu126 torch==2.8.0 
  && pip freeze > /opt/venv/requirements.freeze.txt \
  && cat /opt/venv/requirements.freeze.txt
 
-FROM python:3.12-slim-bookworm
+FROM python:3.11-slim-bookworm
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libsndfile1 ffmpeg \
  && rm -rf /var/lib/apt/lists/*

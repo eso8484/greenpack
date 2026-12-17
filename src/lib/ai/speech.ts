@@ -39,11 +39,15 @@ export function speechConfig(): SpeechConfig | null {
   const apiKey = process.env.SPITCH_API_KEY?.trim();
   if (!apiKey) return null;
   const limit = Number(process.env.VOICE_DAILY_LIMIT);
+  // Per call. The self-hosted server speaks at about 0.06 s a character, so the
+  // longest reply (~600 characters, more once translated) needs ~40 s there.
+  // At most 55 s: the voice and speak routes stop at 60.
+  const timeout = Number(process.env.SPITCH_TIMEOUT_MS);
   return {
     apiKey,
     baseUrl: (process.env.SPITCH_BASE_URL?.trim() || "https://api.spitch.app").replace(/\/+$/, ""),
     dailyLimit: Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100_000) : 150,
-    timeoutMs: 25_000,
+    timeoutMs: Number.isFinite(timeout) && timeout >= 5_000 ? Math.min(Math.round(timeout), 55_000) : 25_000,
   };
 }
 

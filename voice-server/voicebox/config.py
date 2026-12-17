@@ -44,7 +44,13 @@ class Settings:
     # NaijaVox: which language token "en" means (<|en|> or <|pcm|>).
     naijavox_lang_en: str = "en"
     voices: Mapping[str, str] = field(default_factory=lambda: dict(DEFAULT_VOICES))
-    tts_batch: int = 8
+    # Sentences spoken together. 1 is the default: batching made YarnGPT2 cut
+    # Yoruba sentences short, and with CUDA graphs one at a time is faster anyway.
+    tts_batch: int = 1
+    # Replay YarnGPT2's decoding step as one CUDA graph over a fixed-size cache
+    # (GraphDecoder in engines/yarngpt.py). Speaking was CPU-bound: ~5x faster
+    # on an A6000 with an old Xeon. TTS_CUDA_GRAPHS=off falls back to generate().
+    tts_cuda_graphs: bool = True
     # How long a request waits for the GPU before answering 429 (busy).
     busy_wait_seconds: float = 10.0
     max_audio_seconds: float = 32.0
@@ -112,7 +118,8 @@ def load_settings(env: Mapping[str, str] | None = None, *, require_key: bool = T
         omni_lang_en=(env.get("OMNI_LANG_EN") or "eng_Latn").strip(),
         naijavox_lang_en=naijavox_en,
         voices=voices,
-        tts_batch=int(_number(env, "TTS_BATCH", 8, 1, 32)),
+        tts_batch=int(_number(env, "TTS_BATCH", 1, 1, 32)),
+        tts_cuda_graphs=(env.get("TTS_CUDA_GRAPHS") or "on").strip().lower() not in ("0", "off", "false", "no"),
         busy_wait_seconds=_number(env, "BUSY_WAIT_SECONDS", 10.0, 0.0, 120.0),
         max_audio_seconds=_number(env, "MAX_AUDIO_SECONDS", 32.0, 1.0, 40.0),
     )

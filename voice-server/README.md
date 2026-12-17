@@ -10,15 +10,21 @@ It answers the same calls the store already makes to Spitch
 (`src/lib/ai/speech.ts`), in the same shapes. To switch the store over, change two
 environment variables in Vercel; nothing in the store's code changes.
 
-**Status (2026-12-15): built, not yet run on a GPU.** Here is what has been tested
-so far, on a machine with no GPU and with stand-in engines:
-- the HTTP contract: 50 tests (`tests/`);
-- the store's own voice routes calling this server end to end.
+**Status (2026-12-17): running on a GPU, not yet switched on for shoppers.**
+It runs on an NVIDIA RTX A6000 rented through NVIDIA Brev. Its self-test passes
+in all four languages, called through the same public address the store will use.
+What has been tested:
+- the HTTP contract: 51 tests in `tests/` (2 of them need ffmpeg);
+- the store's own voice routes, against stand-in engines;
+- the real models, with the self-test on the A6000.
 
-The model code follows each model's published usage but has never executed.
-The first real test is `setup.sh` on the GPU box, which ends with a self-test.
-How well the models understand each language is unknown until native speakers
-are recorded and scored (see [Evaluating](#evaluating-with-real-voices)).
+How well it understands each language is still unmeasured. In the self-test,
+the server reads a sentence out, then listens to its own audio. Hausa comes
+back nearly word for word. English, Yorùbá and Igbo come back garbled, and it
+can't yet tell whether the speaking or the listening is at fault. Some
+translations are wrong too: "Good evening" became the Yorùbá for "eleventh
+day". Native speakers must judge it before shoppers hear it (see
+[Evaluating](#evaluating-with-real-voices)).
 
 ## The models
 
@@ -50,28 +56,32 @@ safetensors, so the server itself never loads a pickle.
 
 ## What you need
 
-- A Linux machine with an NVIDIA GPU with 24 GB of memory (an L4 is enough;
-  the three models use about 14 GB together). Install its driver, Docker with
-  Compose v2, and the
+- A Linux machine with an NVIDIA GPU with at least 16 GB of memory and
+  bfloat16 support. The three models use about 12 GB together (measured on an
+  L4 and an A6000). A T4 won't do: it has no bfloat16, which MADLAD needs.
+  Install its driver, Docker with Compose v2, and the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
   Brev's GPU instances come with all of these.
 - About 60 GB of disk: the models take about 25 GB, the image about 10 GB.
 - A way for Vercel to reach the machine over HTTPS:
-  - **either** a public IP with ports 80 and 443 open, served by Caddy with a
+  - **on Brev, a secure link** (what the store uses; see [On NVIDIA Brev](#on-nvidia-brev)).
+    It is a fixed `https://<name>-<instance>.gobrev.dev` address, and it needs
+    no open ports and no certificate of your own;
+  - **or** a public IP with ports 80 and 443 open, served by Caddy with a
     free certificate. `<your-ip-with-dashes>.sslip.io` gives you a name for the
-    IP without setting up any DNS. On Brev this depends on the cloud behind the
-    instance; I couldn't check which instance types allow opening ports;
+    IP without setting up any DNS. Some clouds block these ports outside the
+    machine: Massed Compute's did, so Let's Encrypt could never reach Caddy;
   - **or** a Cloudflare quick tunnel, which works anywhere but gets a new
     address every time it restarts. It's fine for trying the server, not for shoppers.
 
-  Brev's own tunnels make the visitor log in through a browser, so Vercel can't use them.
-
-**Cost.** An L4 on Brev costs about $0.85 an hour, roughly $20 a day if left on.
-Spitch, capped at the store's 150 voice calls a day, costs at most about $2–3 a
-day. The GPU therefore saves money only at high volume. For now it runs on the
-Brev credit. On Brev, `/home/ubuntu/workspace` survives stopping the instance
-but not deleting it, and Brev may stop and then delete instances once the
-credit runs out. Keep this folder and `models/` in the workspace.
+**Cost.** On Brev in December 2026, an RTX A6000 from Massed Compute cost $0.61
+an hour (about $14.60 a day, always on). An L4 cost $0.85–1.50, and an A4000
+from Hyperstack $0.18 (enough memory, speed unmeasured; it failed to start
+twice). Spitch, capped at the store's 150 voice calls a day, costs at most
+about $2–3 a day. A GPU therefore saves money only at high volume, or while
+there is credit to spend. Instances from Massed Compute and Hyperstack can't be
+stopped, only deleted, and deleting loses the disk with the models on it. Brev
+may delete instances once the credit runs out.
 
 ## Setting it up
 
@@ -98,19 +108,54 @@ Run the self-test again at any time, from this folder (it reads the key from `.e
 python3 -m voicebox.selftest --url https://203-0-113-7.sslip.io
 ```
 
-**The 25-second rule.** The store gives each call to the voice server 25
-seconds. The self-test flags any slower step. Replies are short, and the reply
-is generated a sentence at a time with the sentences batched together, so an
-L4 should be well inside that. This is unmeasured: watch the numbers on the first run.
+### On NVIDIA Brev
+
+1. Run `./setup.sh` with no `--domain` or `--tunnel`.
+2. In `.env`, set `VOICE_BIND` to the machine's mesh address, from the `wt0`
+   line of `ip -4 -brief addr`. Brev's link reaches the machine over that mesh,
+   not over 127.0.0.1.
+3. Install the boot service described at the top of `brev-start.sh`. At every
+   boot it waits for the mesh, writes its address into `.env`, and starts the server.
+4. On the instance's page in Brev, open Access, then HTTP Ports, then "+ HTTP port".
+   Enter port 8000 and a hostname, and tick "Disable authentication". Without
+   that, every caller must log in to Brev in a browser, which Vercel can't do.
+   The server's own key still guards every call except `/health`.
+
+The link goes through Cloudflare. Cloudflare refuses Python's default
+`Python-urllib` agent with error 1010. The store's Node `fetch` and `curl` pass,
+and the self-test sends its own agent name.
+
+**How long a call takes.** The store gives each call `SPITCH_TIMEOUT_MS`, which
+is 25 seconds unless set. Measured on the A6000, behind its 2016 Xeon CPU:
+- listening: 2–4 s;
+- translating: 1–3 s, or 7 s for 500 characters;
+- speaking: about 0.06 s per character. That is 8–12 s for a 150–200-character
+  reply, and 31–33 s for a 500-character one.
+
+The assistant's longest spoken reply is about 580 characters, and translation
+makes it longer. So **set `SPITCH_TIMEOUT_MS=50000` in Vercel** when the store
+uses this server.
+
+Speaking is one model step per audio token, about 75 per second of speech.
+Each step is about a thousand small GPU jobs, and launching them one by one
+from Python took 50–60 ms a token, because the CPU couldn't keep up.
+`GraphDecoder` (in `engines/yarngpt.py`) records the whole step once as a CUDA
+graph and replays it, at 12 ms a token. It gives exactly the same tokens as
+transformers' `generate`. Sentences are spoken one at a time: batching them cut
+Yorùbá sentences short.
 
 ## Switching the store to it
 
 1. In Vercel (Settings → Environment Variables, Production), set:
-   - `SPITCH_BASE_URL` to `https://<your-domain>`;
-   - `SPITCH_API_KEY` to the `VOICE_API_KEY` from `.env`.
+   - `SPITCH_BASE_URL` to the server's `https://` address;
+   - `SPITCH_API_KEY` to the `VOICE_API_KEY` from `.env`;
+   - `SPITCH_TIMEOUT_MS` to `50000` (see "How long a call takes" above).
 2. Redeploy. An environment change only reaches new deployments.
-3. Update the privacy page. It names Spitch as the company that hears
-   shoppers' voices, and that stops being true.
+3. The privacy page follows by itself. It names Spitch only while
+   `SPITCH_BASE_URL` is Spitch's (`speechService()` in the store). Otherwise it
+   says recordings go to our own server, rented in the United States from
+   Massed Compute through NVIDIA Brev. If the server moves to another provider
+   or country, change that sentence in `src/app/privacy/page.tsx`.
 
 To switch back, restore Spitch's values, or remove `SPITCH_API_KEY` to hide
 voice altogether, and redeploy.
@@ -141,8 +186,9 @@ listener with `ASR_ENGINE` in `.env`, then run `docker compose up -d`.
 ```bash
 docker compose ps                       # running? healthy?
 docker compose logs -f voice            # one line per call: task, language, seconds, timings — never words
-docker compose restart voice            # reloads .env (models take a few minutes to load)
+docker compose up -d --force-recreate voice   # reloads .env (`restart` doesn't); about a minute to load
 docker compose --profile caddy up -d    # after a reboot, with Caddy (or --profile tunnel)
+                                        # (on Brev, the greenpack-voice service does this)
 docker compose down                     # stop everything (the models stay in ./models)
 git pull && docker compose build && docker compose up -d     # update
 ```
@@ -157,10 +203,12 @@ git pull && docker compose build && docker compose up -d     # update
 | `OMNI_MODEL` | `omniASR_LLM_1B_v2` | `omniASR_LLM_3B_v2` is more accurate and uses ~10 GB |
 | `OMNI_LANG_EN` / `NAIJAVOX_LANG_EN` | `eng_Latn` / `en` | What the store's English button means. The Pidgin codes (`pcm_Latn` / `pcm`) write Pidgin as Pidgin |
 | `TTS_VOICE_EN` … `TTS_VOICE_IG` | `idera`, `hausa_female1`, `yoruba_female2`, `igbo_female2` | YarnGPT2 voices (list below). The store sends Spitch voice names, which are ignored |
-| `TTS_BATCH` | `8` | Pieces of a reply spoken together in one batch (a reply is cut at about 120 characters) |
+| `TTS_BATCH` | `1` | Pieces of a reply spoken together in one batch (a reply is cut at about 120 characters). Keep 1: batches cut Yorùbá sentences short, and the CUDA graph speaks one at a time |
+| `TTS_CUDA_GRAPHS` | `on` | Speak through `GraphDecoder`, about 5× faster. `off` uses transformers' `generate` |
 | `BUSY_WAIT_SECONDS` | `10` | How long a call waits for its model before answering 429 (the store says "Voice is busy"). Each model takes one job at a time, so listening never waits behind speaking |
 | `MAX_AUDIO_SECONDS` | `32` | The longest recording accepted (Omnilingual stops at 40) |
 | `VOICE_DOMAIN` | | The host name Caddy serves |
+| `VOICE_BIND` | `127.0.0.1` | The address the server listens on. On Brev, the mesh address (`brev-start.sh` keeps it current) |
 
 The voices are:
 - English: azeez, chinenye, emma, idera, joke, jude, onye, osagie, regina, remi, saheed, tayo, umar, zainab;

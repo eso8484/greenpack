@@ -9,7 +9,7 @@ Standard library only, so it runs on any Python 3.10+.
 For each language it: translates an English shopping sentence (en → xx),
 reads it out (TTS, WAV), listens to that audio (ASR), and translates what it
 heard back to English. Then it asks for one MP3, as the store does. Every step
-is timed: the store gives each call 25 seconds.
+is timed against the store's default of 25 seconds a call (SPITCH_TIMEOUT_MS in Vercel can allow more).
 
 The audio is saved to --out so a person can listen. Nothing here is a
 shopper's voice: it is all the server's own speech.
@@ -52,7 +52,9 @@ class Client:
         self.key = key
 
     def call(self, method: str, path: str, body: bytes | None = None, ctype: str | None = None) -> tuple[int, bytes, dict[str, str], float]:
-        headers = {"Authorization": f"Bearer {self.key}"}
+        # A named agent: Cloudflare (in front of a Brev secure link) refuses
+        # Python's default "Python-urllib/3.x" with error 1010.
+        headers = {"Authorization": f"Bearer {self.key}", "User-Agent": "greenpack-voice-selftest/1"}
         if ctype:
             headers["Content-Type"] = ctype
         req = urllib.request.Request(self.url + path, data=body, method=method, headers=headers)
