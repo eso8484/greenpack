@@ -133,7 +133,7 @@ export async function POST(request: Request) {
     return fail(422, "We couldn't make out any words. Try again, a little closer to the phone.");
   }
 
-  const left = gate.userId ? null : Math.max(0, voiceGuestLimit() - (await countToday(gate.clientKey, "voice")));
+  const left = gate.userId ? null : Math.max(0, voiceGuestLimit() - (await countToday(gate.clientKey, "voice", true)));
   const data: VoiceResponse = { heard, english, language, seconds: Math.round(wav.seconds * 10) / 10, left };
   return NextResponse.json({ success: true, data });
 }

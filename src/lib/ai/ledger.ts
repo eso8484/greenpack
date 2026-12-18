@@ -36,15 +36,21 @@ export function clientKeyFor(request: Request, userId: string | null): string {
   return `ip:${digest.slice(0, 40)}`;
 }
 
-/** How many times this caller used `task` in the last 24 hours (0 if the ledger can't be read). */
-export async function countToday(clientKey: string, task: AiTask): Promise<number> {
+/**
+ * How many times this caller used `task` in the last 24 hours (0 if the ledger
+ * can't be read). `okOnly` counts only calls that worked: a guest's free spoken
+ * questions aren't used up by our own server failing.
+ */
+export async function countToday(clientKey: string, task: AiTask, okOnly = false): Promise<number> {
   try {
-    const { count, error } = await createAdminClient()
+    let query = createAdminClient()
       .from("ai_requests")
       .select("id", { count: "exact", head: true })
       .eq("client_key", clientKey)
       .eq("task", task)
       .gte("created_at", new Date(Date.now() - DAY_MS).toISOString());
+    if (okOnly) query = query.eq("ok", true);
+    const { count, error } = await query;
     if (error) throw error;
     return count ?? 0;
   } catch (err) {
@@ -58,18 +64,22 @@ export type QuotaCheck = { ok: true } | { ok: false; scope: "person" | "store" }
 export async function checkQuota(
   clientKey: string,
   task: AiTask,
-  limits: { dailyLimit: number; globalDailyLimit: number }
+  limits: { dailyLimit: number; globalDailyLimit: number },
+  /** Count only this caller's calls that worked (a guest's voice allowance). */
+  okOnly = false
 ): Promise<QuotaCheck> {
   try {
     const admin = createAdminClient();
     const since = new Date(Date.now() - DAY_MS).toISOString();
+    let mineQuery = admin
+      .from("ai_requests")
+      .select("id", { count: "exact", head: true })
+      .eq("client_key", clientKey)
+      .eq("task", task)
+      .gte("created_at", since);
+    if (okOnly) mineQuery = mineQuery.eq("ok", true);
     const [mine, all] = await Promise.all([
-      admin
-        .from("ai_requests")
-        .select("id", { count: "exact", head: true })
-        .eq("client_key", clientKey)
-        .eq("task", task)
-        .gte("created_at", since),
+      mineQuery,
       admin.from("ai_requests").select("id", { count: "exact", head: true }).gte("created_at", since),
     ]);
     if ((all.count ?? 0) >= limits.globalDailyLimit) return { ok: false, scope: "store" };

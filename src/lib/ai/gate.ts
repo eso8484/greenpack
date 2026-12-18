@@ -69,7 +69,8 @@ export async function assistantGate(request: Request, task: AiTask): Promise<Gat
   const quota = await checkQuota(
     clientKey,
     task,
-    guestVoice ? { dailyLimit: guestLimitFor(task), globalDailyLimit: state.config.globalDailyLimit } : state.config
+    guestVoice ? { dailyLimit: guestLimitFor(task), globalDailyLimit: state.config.globalDailyLimit } : state.config,
+    guestVoice
   );
   if (!quota.ok && guestVoice && quota.scope === "person") {
     return {
@@ -104,7 +105,7 @@ export async function assistantGate(request: Request, task: AiTask): Promise<Gat
 export async function voiceAllowance(request: Request): Promise<VoiceAllowance> {
   const limit = voiceGuestLimit();
   if (await currentUserId()) return { signedIn: true, left: null, limit };
-  const used = await countToday(clientKeyFor(request, null), "voice");
+  const used = await countToday(clientKeyFor(request, null), "voice", true);
   return { signedIn: false, left: Math.max(0, limit - used), limit };
 }
 

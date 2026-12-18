@@ -608,7 +608,7 @@ answer 404.
   records language, seconds, whether it was translated and a word count, never the words.
 - **Guests get a taste (decided 2026-12-18).** Typed help stays open to everyone, but a guest gets
   `VOICE_GUEST_LIMIT` (default 3; 0 = signed-in only) spoken questions a day, and replies read out up
-  to that plus 2. Why: guests are told apart only by IP, and every shopper shares one GPU and the
+  to that plus 2. Only calls that worked count (`ok`), so our server failing doesn't use them up. Why: guests are told apart only by IP, and every shopper shares one GPU and the
   store's daily voice limit, so one abuser could use it up. `GET /api/assistant/voice` answers
   `{signedIn, left, limit}` and the panel asks before opening the microphone: "N free spoken questions
   left today · Sign in for more", and at 0 "Sign in to keep talking" instead of the microphone (the
