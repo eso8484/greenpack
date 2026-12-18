@@ -101,9 +101,11 @@ def test_status_names_the_engines(client):
 # --- listening --------------------------------------------------------------
 
 
-def test_transcription_matches_what_the_store_reads(client):
-    res = listen(client, tone_wav(2.0), "ha", special_words="ororo,elubo,Indomie")
+def test_transcription_matches_what_the_store_reads(client, engines):
+    res = listen(client, tone_wav(2.0), "ha", special_words="ororo, elubo,Indomie,,ororo,bad\x00word")
     assert res.status_code == 200
+    # The store's food names reach the listener: trimmed, de-duplicated, printable only.
+    assert engines.asr.hints[-1] == ("ororo", "elubo", "Indomie")
     body = res.json()
     assert body["text"] == "stub transcript (ha, 2.0 s)"
     assert body["request_id"] == res.headers["x-request-id"]
@@ -328,7 +330,7 @@ def test_a_busy_model_answers_429_and_holds_up_nothing_else():
 
 
 class BrokenASR(StubASR):
-    def transcribe(self, samples, rate, language):
+    def transcribe(self, samples, rate, language, hints=()):
         raise RuntimeError("model fell over")
 
 
@@ -354,9 +356,29 @@ def test_settings_fail_closed_on_a_weak_key():
     assert load_settings({}, require_key=False).api_key == ""
 
 
+def test_each_language_can_have_its_own_listener():
+    s = load_settings({"VOICE_API_KEY": KEY, "ASR_ENGINE_EN": "NaijaVox", "ASR_ENGINE_HA": " "})
+    assert s.asr_by_language == {"en": "naijavox", "ha": "omnilingual", "yo": "omnilingual", "ig": "omnilingual"}
+    with pytest.raises(ConfigError):
+        load_settings({"VOICE_API_KEY": KEY, "ASR_ENGINE_YO": "whisper"})
+
+
+def test_routed_listener_sends_each_language_to_its_engine():
+    from voicebox.engines import RoutedASR
+
+    english, others = StubASR(), StubASR()
+    routed = RoutedASR({"en": english, "ha": others, "yo": others, "ig": others})
+    samples = np.zeros(16_000, dtype=np.float32)
+    routed.transcribe(samples, 16_000, "en", ("garri",))
+    routed.transcribe(samples, 16_000, "yo")
+    assert [c[2] for c in english.calls] == ["en"] and english.hints == [("garri",)]
+    assert [c[2] for c in others.calls] == ["yo"] and others.hints == [()]
+
+
 def test_settings_read_engines_and_voices():
     s = load_settings({"VOICE_API_KEY": KEY, "ASR_ENGINE": "NaijaVox", "TTS_VOICE_YO": "yoruba_male2", "BUSY_WAIT_SECONDS": "3"})
     assert s.asr_engine == "naijavox"
+    assert s.asr_by_language == {"en": "naijavox", "ha": "naijavox", "yo": "naijavox", "ig": "naijavox"}
     assert s.voices["yo"] == "yoruba_male2"
     assert s.voices["ha"] == "hausa_female1"
     assert s.busy_wait_seconds == 3.0
@@ -366,3 +388,31 @@ def test_settings_read_engines_and_voices():
         load_settings({"VOICE_API_KEY": KEY, "MAX_AUDIO_SECONDS": "90"})
     with pytest.raises(ConfigError):
         load_settings({"VOICE_API_KEY": KEY, "VOICE_DEVICE": "tpu"})
+
+
+# --- the translator's food glossary ---------------------------------------------
+
+
+def test_glossary_puts_food_words_into_english():
+    from voicebox.glossary import to_english_words
+
+    assert to_english_words("Ina son shinkafa da wake da manja.", "ha") == "Ina son rice da beans da palm oil."
+    # Tone marks don't matter: the listener's are unreliable.
+    assert to_english_words("Mo fẹ́ ìrẹsì, ẹ̀wà àti epo pupa.", "yo") == "Mo fẹ́ rice, beans àti palm oil."
+    assert to_english_words("mo fe iresi ewa ati epo pupa", "yo") == "mo fe rice beans ati palm oil"
+    assert to_english_words("Achọrọ m osikapa, agwa na mmanụ nkwụ.", "ig") == "Achọrọ m rice, beans na palm oil."
+    assert to_english_words("Shinkafa", "ha") == "Rice"
+    # Whole words only, other languages untouched, and words with a second meaning left alone.
+    assert to_english_words("wakewa", "ha") == "wakewa"
+    assert to_english_words("I want to wake up", "en") == "I want to wake up"
+    assert to_english_words("Ẹ̀yin ẹyin", "yo") == "Ẹ̀yin ẹyin"
+    assert to_english_words("Anyị dị mmadụ anọ n'ụlọ.", "ig") == "Anyị dị mmadụ anọ n'ụlọ."
+
+
+def test_settings_read_the_translator_options():
+    s = load_settings({"VOICE_API_KEY": KEY})
+    assert (s.mt_glossary, s.mt_beams) == (True, 4)
+    s = load_settings({"VOICE_API_KEY": KEY, "MT_GLOSSARY": "off", "MT_BEAMS": "1"})
+    assert (s.mt_glossary, s.mt_beams) == (False, 1)
+    with pytest.raises(ConfigError):
+        load_settings({"VOICE_API_KEY": KEY, "MT_BEAMS": "20"})

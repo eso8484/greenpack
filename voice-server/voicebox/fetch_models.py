@@ -213,12 +213,14 @@ def fetch_speakers(models_dir: str) -> None:
 
 def fetch_omnilingual(model_card: str, device: str) -> None:
     import torch
-    from omnilingual_asr.models.inference.pipeline import ASRInferencePipeline
+
+    from .engines.omnilingual import OmnilingualASR
 
     log.info("Omnilingual ASR %s (fairseq2 downloads it into %s)", model_card, os.environ.get("FAIRSEQ2_CACHE_DIR", "~/.cache"))
-    dtype = torch.bfloat16 if device.startswith("cuda") else torch.float32
-    pipe = ASRInferencePipeline(model_card=model_card, device=device, dtype=dtype)
-    del pipe
+    # Loaded the way the server loads it, so a checkpoint bigger than the
+    # machine's RAM (the 7B, 31 GB) loads here too instead of failing to map.
+    asr = OmnilingualASR(model_card, device, "eng_Latn")
+    del asr
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 
@@ -233,7 +235,7 @@ def main() -> None:
     os.makedirs(settings.models_dir, exist_ok=True)
     started = time.monotonic()
 
-    listeners = {settings.asr_engine} | ({"omnilingual", "naijavox"} if args.all else set())
+    listeners = set(settings.asr_by_language.values()) | ({"omnilingual", "naijavox"} if args.all else set())
     if settings.tts_engine == "yarngpt":
         fetch_hf(settings.models_dir, "yarngpt")
         fetch_wavtokenizer(settings.models_dir)

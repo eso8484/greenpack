@@ -14,9 +14,11 @@ class StubASR:
 
     def __init__(self) -> None:
         self.calls: list[tuple[int, int, str]] = []
+        self.hints: list[tuple[str, ...]] = []
 
-    def transcribe(self, samples: np.ndarray, rate: int, language: str) -> str:
+    def transcribe(self, samples: np.ndarray, rate: int, language: str, hints=()) -> str:
         self.calls.append((len(samples), rate, language))
+        self.hints.append(tuple(hints))
         return f"stub transcript ({language}, {len(samples) / rate:.1f} s)"
 
 

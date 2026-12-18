@@ -13,26 +13,28 @@ environment variables in Vercel; nothing in the store's code changes.
 **Status (2026-12-18): live for shoppers.** It runs on an NVIDIA RTX A6000
 rented through NVIDIA Brev, and the store has used it since 2026-12-18 (a
 spoken Hausa question, the assistant's answer, and that answer read back in
-Hausa all worked on the live site). Its quality still needs native speakers;
-see "Quality" in the store's CLAUDE.md. What has been tested:
-- the HTTP contract: 51 tests in `tests/` (2 of them need ffmpeg);
+Hausa all worked on the live site). What has been tested:
+- the HTTP contract: 55 tests in `tests/` (2 of them need ffmpeg);
 - the store's own voice routes, against stand-in engines;
-- the real models, with the self-test on the A6000.
+- the real models, with the self-test on the A6000;
+- how accurately it listens and translates, on public recordings of real
+  speech and on shop phrases (2026-12-18; see
+  [How accurate it is](#how-accurate-it-is)).
 
-How well it understands each language is still unmeasured. In the self-test,
-the server reads a sentence out, then listens to its own audio. Hausa comes
-back nearly word for word. English, Yorùbá and Igbo come back garbled, and it
-can't yet tell whether the speaking or the listening is at fault. Some
-translations are wrong too: "Good evening" became the Yorùbá for "eleventh
-day". Native speakers must judge it before shoppers hear it (see
-[Evaluating](#evaluating-with-real-voices)).
+No native speaker has judged it yet. Replies translated out of English are
+the weakest part: "Good evening" became the Yorùbá for "eleventh day". In the
+self-test (the server reads a sentence out, then listens to its own audio),
+English comes back garbled although the same listener gets real Nigerian
+English 97% right, so YarnGPT2's English voice is at fault. Yorùbá comes back
+garbled too, and there both the voice and the listener are weak. Have native speakers record [`eval/PHRASES.md`](eval/PHRASES.md) (see
+[Evaluating with real voices](#evaluating-with-real-voices)).
 
 ## The models
 
 | Job | Model | Licence | GPU memory |
 |---|---|---|---|
-| Listen | [Omnilingual ASR](https://github.com/facebookresearch/omnilingual-asr) `omniASR_LLM_1B_v2` (Meta, 1,600+ languages) | Apache-2.0 | ~6 GB |
-| Listen (alternative) | [NaijaVox 2.0](https://huggingface.co/Axiveri/NaijaVox-2.0) (Whisper large-v3 tuned on Nigerian speech) | Apache-2.0 | ~4 GB |
+| Listen: Hausa, Yorùbá, Igbo | [Omnilingual ASR](https://github.com/facebookresearch/omnilingual-asr) `omniASR_LLM_7B_v2` (Meta, 1,600+ languages; a 31 GB download). The default in the code is still `omniASR_LLM_1B_v2` (~6 GB), which fits a 24 GB card | Apache-2.0 | ~16 GB |
+| Listen: English and Pidgin | [NaijaVox 2.0](https://huggingface.co/Axiveri/NaijaVox-2.0) (Whisper large-v3 tuned on Nigerian speech), with the shop's food names as a prompt | Apache-2.0 | ~4 GB |
 | Translate | [MADLAD-400 3B](https://huggingface.co/google/madlad400-3b-mt) (Google, 400+ languages) | Apache-2.0 | ~6 GB |
 | Speak | [YarnGPT2](https://huggingface.co/saheedniyi/YarnGPT2) + the [WavTokenizer](https://github.com/jishengpeng/WavTokenizer) decoder | Apache-2.0 / MIT | ~2 GB |
 
@@ -192,21 +194,86 @@ couldn't hear that just now", and the microphone stays visible. If the GPU will
 be off for a while (for example, to save credit), remove `SPITCH_API_KEY` in
 Vercel so the microphone disappears.
 
+## How accurate it is
+
+Measured on the A6000 on 2026-12-18 (`eval/`), before choosing what listens to
+which language. Word error rate on public recordings of real people reading
+sentences (120 a language: [FLEURS](https://huggingface.co/datasets/google/fleurs)
+for Hausa, Yorùbá and Igbo, [OpenSLR 70](https://www.openslr.org/70/) for
+Nigerian English; in brackets, ignoring tone marks):
+
+| Listener | English | Hausa | Igbo | Yorùbá |
+|---|---|---|---|---|
+| Omnilingual 1B (used until 2026-12-18) | 11.6% | 21.8% | 35.9% (30.2%) | 49.3% (18.3%) |
+| Omnilingual 7B | 8.9% | **19.7%** | **31.5%** (26.3%) | **45.6%** (17.3%) |
+| NaijaVox | **2.8%** | 24.8% | 38.8% (34.6%) | 48.4% (23.0%) |
+| NaijaVox with the food names | 3.2% | 27.1% | 58.0% | 62.0% (28.6%) |
+
+So English and Pidgin go to NaijaVox (`ASR_ENGINE_EN=naijavox`) and the other
+three to Omnilingual 7B. The store's food names help NaijaVox on shop phrases
+(below: food words heard 27% → 45%) without hurting plain English, but they
+hurt it in the other languages, which it no longer hears.
+
+The public sets are read news sentences, not shoppers. For the shop's own
+words, `make_domain_set.py` has YarnGPT2's voices read 38 shop phrases ("I
+need ororo, crayfish and okporoko", "Ina son shinkafa da wake da manja"). Some
+of those voices are poor (`yoruba_male2` comes back as noise to every
+listener), so compare listeners on them, don't read the numbers as absolute.
+They showed the bigger problem was translation: given exactly what was said,
+MADLAD turned "shinkafa" (rice) into "oats", Igbo "osikapa" (rice) into "corn"
+and Yorùbá "gààrí àti èlùbọ́" into "goodbye and welcome". Shop words that
+reached the English:
+
+| | Hausa | Yorùbá | Igbo |
+|---|---|---|---|
+| MADLAD alone | 65% | 35% | 69% |
+| with the glossary (`MT_GLOSSARY`) | 75% | 82% | 100% |
+| with the glossary and 4 beams (`MT_BEAMS`) | 85% | 82% | 100% |
+
+Translating a reply out of English is still weak, in Yorùbá most of all. The
+glossary in reverse kept more food words in a round trip (Hausa 44% → 56%,
+Igbo 50% → 83%, Yorùbá 39% → 44%), but only native speakers can judge the
+rest.
+
+### Running the evaluation
+
+The public sets, on the GPU box, outside the repository (about 3.3 GB):
+
+```bash
+D=~/voice-eval-data; mkdir -p $D/fleurs $D/openslr70
+for l in ha_ng yo_ng ig_ng; do
+  curl -sSfL -o $D/fleurs/$l-test.tar.gz https://huggingface.co/datasets/google/fleurs/resolve/main/data/$l/audio/test.tar.gz
+  curl -sSfL -o $D/fleurs/$l-test.tsv https://huggingface.co/datasets/google/fleurs/resolve/main/data/$l/test.tsv
+done
+for f in en_ng_female.zip en_ng_male.zip; do curl -sSfL -o $D/openslr70/$f https://www.openslr.org/resources/70/$f; done
+python3 -I eval/prepare_public.py --fleurs $D/fleurs --openslr $D/openslr70 --out $D/public --per-lang 120
+docker compose run --rm --no-deps -v "$PWD/eval:/app/eval:ro" -v "$D:/data" voice \
+    python /app/eval/make_domain_set.py /data/domain
+docker compose run --rm --no-deps -v "$PWD/eval:/app/eval:ro" -v "$D:/data" voice \
+    python /app/eval/evaluate.py /data/public \
+    --engines naijavox,naijavox+hints,omnilingual,omnilingual@omniASR_LLM_7B_v2 --csv /data/results-public.csv
+docker compose run --rm --no-deps -v "$PWD/eval:/app/eval:ro" -v "$D:/data" voice \
+    python /app/eval/evaluate.py /data/domain --engines naijavox+hints,omnilingual@omniASR_LLM_7B_v2 --translate
+```
+
+These run beside the live server (they need about 16 GB of GPU memory more)
+and take about 90 minutes for the public sets. Delete `$D` when you are done.
+
 ## Evaluating with real voices
 
 Use [`eval/PHRASES.md`](eval/PHRASES.md) to record two or three native speakers
 per language, then score each listener:
 
 ```bash
-./setup.sh --all-models          # once, so NaijaVox is there too
-docker compose run --rm -v "$PWD/eval:/eval" voice \
-    python /eval/evaluate.py /eval/recordings --engines omnilingual,naijavox --translate --csv /eval/results.csv
+docker compose run --rm --no-deps -v "$PWD/eval:/eval" voice \
+    python /eval/evaluate.py /eval/recordings --engines omnilingual@omniASR_LLM_7B_v2,naijavox+hints --translate --csv /eval/results.csv
 ```
 
 It reports word and character error rates per language, with and without tone
 marks. With `--translate`, it also prints what each transcript means in English
 next to what the speaker meant, which is what matters for the shop. Choose the
-listener with `ASR_ENGINE` in `.env`, then run `docker compose up -d`.
+listeners with `ASR_ENGINE` and `ASR_ENGINE_EN` … `ASR_ENGINE_IG` in `.env`,
+then run `docker compose up -d --force-recreate voice`.
 
 ## Running it
 
@@ -226,9 +293,12 @@ git pull && docker compose build && docker compose up -d     # update
 |---|---|---|
 | `VOICE_API_KEY` | (made by setup.sh) | The key the store sends. At least 32 characters, or the server won't start |
 | `ASR_ENGINE` | `omnilingual` | `omnilingual`, `naijavox` or `stub` |
+| `ASR_ENGINE_EN` … `ASR_ENGINE_IG` | (`ASR_ENGINE`) | A different listener for one language, e.g. `ASR_ENGINE_EN=naijavox`. Each listener in use is loaded once, so two of them need the memory of both |
 | `MT_ENGINE` / `TTS_ENGINE` | `madlad` / `yarngpt` | or `stub` |
-| `OMNI_MODEL` | `omniASR_LLM_1B_v2` | `omniASR_LLM_3B_v2` is more accurate and uses ~10 GB |
+| `OMNI_MODEL` | `omniASR_LLM_1B_v2` | The store's server uses `omniASR_LLM_7B_v2` (~16 GB of GPU memory, 31 GB on disk; see "How accurate it is"). `omniASR_LLM_3B_v2` sits between them. A checkpoint bigger than the machine's RAM is read through a shared memory map, so `./models` must stay writable (nothing is written to it) |
 | `OMNI_LANG_EN` / `NAIJAVOX_LANG_EN` | `eng_Latn` / `en` | What the store's English button means. The Pidgin codes (`pcm_Latn` / `pcm`) write Pidgin as Pidgin |
+| `MT_GLOSSARY` | `on` | Put food words into English before translating Hausa, Yorùbá or Igbo, and into the shopper's language before translating a reply ([`voicebox/glossary.py`](voicebox/glossary.py)). The translator alone turned "shinkafa" (rice) into "oats" |
+| `MT_BEAMS` | `4` | Beam search when translating into English (1 = greedy). Replies are always greedy: with beams, a Yorùbá reply came back in English |
 | `TTS_VOICE_EN` … `TTS_VOICE_IG` | `idera`, `hausa_female1`, `yoruba_female2`, `igbo_female2` | YarnGPT2 voices (list below). The store sends Spitch voice names, which are ignored |
 | `TTS_BATCH` | `1` | Pieces of a reply spoken together in one batch (a reply is cut at about 120 characters). Keep 1: batches cut Yorùbá sentences short, and the CUDA graph speaks one at a time |
 | `TTS_CUDA_GRAPHS` | `on` | Speak through `GraphDecoder`, about 5× faster. `off` uses transformers' `generate` |
@@ -256,7 +326,7 @@ All of these except `/health` need `Authorization: Bearer <VOICE_API_KEY>`.
 
 | Call | Takes | Returns |
 |---|---|---|
-| `POST /v1/transcriptions` | multipart: `content` (16-bit PCM WAV, 8–48 kHz, mono or stereo, ≤ 32 s), `language` (`en`/`ha`/`yo`/`ig`), `special_words` (accepted, not used yet) | `{"request_id", "text", "language", "duration"}` |
+| `POST /v1/transcriptions` | multipart: `content` (16-bit PCM WAV, 8–48 kHz, mono or stereo, ≤ 32 s), `language` (`en`/`ha`/`yo`/`ig`), `special_words` (the shop's food names, comma-separated: NaijaVox reads them as Whisper's previous text; Omnilingual has no way to take them) | `{"request_id", "text", "language", "duration"}` |
 | `POST /v1/translate` | `{"text", "source", "target"}` | `{"request_id", "text", "source", "target"}` |
 | `POST /v1/speech` | `{"text", "language", "format": "mp3"\|"wav", "bitrate": "64k"}` | MP3 (or 24 kHz WAV) |
 | `GET /v1/files?limit&cursor` | | `{"items": [{"file_id", "request_id"}], "next_cursor"}` |

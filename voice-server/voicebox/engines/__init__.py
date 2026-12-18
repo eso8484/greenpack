@@ -11,7 +11,7 @@ import logging
 import os
 import time
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, Sequence
 
 import numpy as np
 
@@ -30,7 +30,9 @@ SPEAKERS_DIR = "yarngpt-speakers"
 class ASR(Protocol):
     name: str
 
-    def transcribe(self, samples: np.ndarray, rate: int, language: str) -> str: ...
+    # `hints`: words the shop expects to hear (food names, brands), from the
+    # store's special_words. An engine that can't use them ignores them.
+    def transcribe(self, samples: np.ndarray, rate: int, language: str, hints: Sequence[str] = ()) -> str: ...
 
 
 class MT(Protocol):
@@ -69,14 +71,34 @@ def _path(settings: Settings, sub: str) -> str:
     return path
 
 
+class RoutedASR:
+    """Each language to its own listener (ASR_ENGINE_EN=naijavox, …)."""
+
+    def __init__(self, by_language: dict[str, ASR]):
+        self._by_language = by_language
+        self.name = ", ".join(f"{lang}={asr.name}" for lang, asr in by_language.items())
+
+    def transcribe(self, samples: np.ndarray, rate: int, language: str, hints: Sequence[str] = ()) -> str:
+        return self._by_language[language].transcribe(samples, rate, language, hints)
+
+
+def load_listeners(settings: Settings, device: str) -> ASR:
+    routes = settings.asr_by_language
+    loaded = {engine: load_asr(settings, engine, device) for engine in dict.fromkeys(routes.values())}
+    if len(loaded) == 1:
+        return next(iter(loaded.values()))
+    return RoutedASR({lang: loaded[engine] for lang, engine in routes.items()})
+
+
 def load_engines(settings: Settings) -> Engines:
-    needs_torch = (settings.asr_engine, settings.mt_engine, settings.tts_engine) != ("stub", "stub", "stub")
+    engines_used = (*settings.asr_by_language.values(), settings.mt_engine, settings.tts_engine)
+    needs_torch = any(engine != "stub" for engine in engines_used)
     device = pick_device(settings.device) if needs_torch else "none"
     if needs_torch and device == "cpu":
         log.warning("No GPU found: the models will run on the CPU, far too slowly for shoppers.")
 
     started = time.monotonic()
-    asr = load_asr(settings, settings.asr_engine, device)
+    asr = load_listeners(settings, device)
     mt = load_mt(settings, device)
     tts = load_tts(settings, device)
     log.info("engines ready in %.0f s on %s: asr=%s mt=%s tts=%s", time.monotonic() - started, device, asr.name, mt.name, tts.name)
@@ -104,7 +126,7 @@ def load_mt(settings: Settings, device: str) -> MT:
         return StubMT()
     from .madlad import MadladMT
 
-    return MadladMT(_path(settings, MADLAD_DIR), device)
+    return MadladMT(_path(settings, MADLAD_DIR), device, glossary=settings.mt_glossary, beams=settings.mt_beams)
 
 
 def load_tts(settings: Settings, device: str) -> TTS:

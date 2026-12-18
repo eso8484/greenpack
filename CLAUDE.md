@@ -663,12 +663,18 @@ provision twice. An L4 ran the first tests and was deleted. Massed Compute and H
 can't be stopped, only deleted, and deleting loses the disk with the models.
 
 - **Models**, all Apache-2.0 or MIT, each pinned to a commit:
-  - listening: Meta's **Omnilingual ASR** (`omniASR_LLM_1B_v2`), or **NaijaVox 2.0**;
-  - translating: **MADLAD-400 3B**;
+  - listening, since 2026-12-18 (until then Omnilingual 1B heard all four languages):
+    - Hausa, Yorùbá and Igbo: Meta's **Omnilingual ASR** `omniASR_LLM_7B_v2` (`OMNI_MODEL`);
+    - English and Pidgin: **NaijaVox 2.0**, Whisper large-v3 tuned on Nigerian speech
+      (`ASR_ENGINE_EN=naijavox`);
+  - translating: **MADLAD-400 3B**, with a food glossary (`voicebox/glossary.py`);
   - speaking: **YarnGPT2** with the WavTokenizer decoder.
 
-  Together they use about 12 GB of GPU memory (measured on an L4 and the A6000). MADLAD needs
-  bfloat16, so a T4 won't do. Licences that forbid or cap commercial use ruled out MMS, NLLB,
+  Together they use 25 GB of the A6000's 49 GB. With the 1B alone it was 12 GB, measured on an L4
+  and the A6000. The 7B's checkpoint (31 GB) is bigger than the machine's RAM (23 GB), and Linux
+  refuses a private memory map that large, so `engines/omnilingual.py` reads it through a shared
+  one: loading only copies out of it, so the file is never written. MADLAD needs bfloat16, so a
+  T4 won't do. Licences that forbid or cap commercial use ruled out MMS, NLLB,
   OmniVoice, YarnGPT-local, XTTS and N-ATLaS.
 - **Open licence question.** YarnGPT2's speaker prompts come from the author's GitHub repo, which has
   no licence file. They are fetched on the GPU box, never committed. Settle this before shoppers hear
@@ -720,11 +726,34 @@ can't be stopped, only deleted, and deleting loses the disk with the models.
   The longest spoken reply is ~580 characters (reply ≤ 420 plus follow-up ≤ 160), more once
   translated. Hence `SPITCH_TIMEOUT_MS` (`speechConfig()`: 25 s unless set, at most 55 s, because the
   voice and speak routes stop at 60).
-- **Quality is unmeasured.** In the self-test (the server reads a sentence out, then listens to its
-  own audio), Hausa comes back nearly word for word. English, Yorùbá and Igbo come back garbled, and
-  MADLAD makes mistakes ("Good evening" became the Yorùbá for "eleventh day"). Native speakers must
-  judge it before go-live: `eval/evaluate.py` scores recordings made from `eval/PHRASES.md` (the
-  recordings are gitignored).
+- **Accuracy, measured on 2026-12-18** (`eval/`; the tables are in the server's README, "How
+  accurate it is"). The owner had reported words coming out wrong.
+  - **Listening.** Word errors on public recordings of real people (FLEURS for Hausa, Yorùbá and
+    Igbo; OpenSLR 70 for Nigerian English; 120 clips each):
+    - English: NaijaVox 2.8%, Omnilingual 1B 11.6%, 7B 8.9%;
+    - from the 1B to the 7B: Hausa 21.8% → 19.7%, Igbo 35.9% → 31.5%, Yorùbá 49.3% → 45.6%
+      (17.3% if tone marks are ignored).
+  - **Translation was the bigger fault.** Given exactly what was said, MADLAD turned "shinkafa"
+    (rice) into "oats" and Igbo "osikapa" (rice) into "corn". So food words are put into English
+    before translating (`MT_GLOSSARY`), with 4 beams into English (`MT_BEAMS`). The share of shop
+    words that reach the English rose:
+    - Hausa 65% → 85%;
+    - Yorùbá 35% → 82%;
+    - Igbo 69% → 100%.
+  - **The store's food names** (`special_words`) now reach NaijaVox as a Whisper prompt, capped at
+    120 tokens (all 60 names broke it). Food words heard in English shop phrases rose from 27% to
+    45%. Those phrases were read by YarnGPT2's own voices, so they compare listeners; they don't
+    stand for shoppers.
+  - **Live through the store, after the switch:** the morning's Hausa clip now comes back with
+    "rice" (it was "oats"). The 7B also added a word and misspelled "'ya'ya" (children), which
+    became "sisters", so on that one clip the 1B was otherwise closer.
+  - **Still weak:**
+    - replies translated out of English, Yorùbá most of all ("Good evening" became the Yorùbá for
+      "eleventh day");
+    - YarnGPT2's English and Yorùbá voices, which garble the self-test.
+
+    No native speaker has judged any of it yet. `eval/evaluate.py` scores recordings made from
+    `eval/PHRASES.md` (the recordings are gitignored).
 - **Files.** The store's `forgetFiles()` lists "files" after each call. The server answers with
   receipts: request ids only, no audio or text, kept 10 minutes. The store's clean-up therefore finds
   and clears them, and logs no errors.
@@ -732,9 +761,11 @@ can't be stopped, only deleted, and deleting loses the disk with the models.
   builds the image, fetches about 25 GB of models, starts the server (with Caddy, a quick tunnel, or
   neither), and runs `voicebox.selftest`. The README's "On NVIDIA Brev" section covers the rest.
 - **Tested:**
-  - 51 pytest checks of the HTTP contract (2 need ffmpeg);
+  - 55 pytest checks of the HTTP contract (2 need ffmpeg);
   - the store's voice routes against stand-in engines on `next dev`;
-  - the self-test on the A6000, all steps passing, through the public link;
+  - the self-test on the A6000, all steps passing, through the public link (again after the
+    2026-12-18 switch, through the VPS address the store uses);
+  - the accuracy evaluation above;
   - `npm run smoke` with `SMOKE_VOICE_URL`, 44/44.
 - **Kept out of Vercel** by `.vercelignore`.
 - **Cost compared.** Spitch, at the 150-call cap, costs at most about $2–3 a day. An always-on GPU
@@ -1795,7 +1826,7 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `supabase/migrations/028_itemized_boxes.sql` | Links every live line to a priced item (milk/malt in 100 g, gift lines with quantities). Data only; apply with the repricing |
 | `supabase/migrations/029_item_photos.sql` | `catalogue_items.image_url` (https only). Additive and re-runnable; safe before or after the code |
 | `supabase/migrations/030_voice.sql` | `ai_requests.task` allows `voice` and `speak`. Applied in prod (2026-12-15); on a fresh database, apply before voice goes live |
-| `voice-server/` | Self-hosted, Spitch-compatible voice server for one GPU (Omnilingual ASR, MADLAD-400, YarnGPT2). Running on a Brev A6000 since 2026-12-17; the store's voice since 2026-12-18 (`SPITCH_BASE_URL` + `SPITCH_API_KEY` + `SPITCH_TIMEOUT_MS`), reached through a reverse SSH tunnel to the OmniRoute VPS (`brev-tunnel.sh`), kept up by `brev-watchdog.sh`. Its README is the operator's guide |
+| `voice-server/` | Self-hosted, Spitch-compatible voice server for one GPU (Omnilingual ASR 7B for ha/yo/ig and NaijaVox for English since 2026-12-18, MADLAD-400 with a food glossary, YarnGPT2). Running on a Brev A6000 since 2026-12-17; the store's voice since 2026-12-18 (`SPITCH_BASE_URL` + `SPITCH_API_KEY` + `SPITCH_TIMEOUT_MS`), reached through a reverse SSH tunnel to the OmniRoute VPS (`brev-tunnel.sh`), kept up by `brev-watchdog.sh`. Its README is the operator's guide |
 | `src/lib/shop-columns.ts` | `SHOP_PUBLIC_COLUMNS`, the shop columns the public may read. Must match migration 031's grant |
 | `src/lib/staff-auth.ts` | `requireCourierOrAdmin()`, the staff check for the legacy market-run API |
 | `src/lib/age.ts` | The terms' age rule, shared by the sign-up forms and `/api/verify/signup` |

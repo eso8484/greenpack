@@ -227,6 +227,24 @@ def _language(value: Any, field: str = "language") -> str:
     return value.strip().lower()
 
 
+# Food names and brands the store asks us to listen for (its special_words).
+MAX_HINTS = 80
+
+
+def _hints(value: Any) -> tuple[str, ...]:
+    """The store's special_words: a comma-separated list of short words."""
+    if not isinstance(value, str):
+        return ()
+    words: list[str] = []
+    for part in value.split(","):
+        word = " ".join(part.split())
+        if word and len(word) <= 40 and word.isprintable() and word not in words:
+            words.append(word)
+            if len(words) >= MAX_HINTS:
+                break
+    return tuple(words)
+
+
 def _text(value: Any, limit: int) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ApiError(400, "no_text", "text is required.")
@@ -282,8 +300,7 @@ async def transcriptions(request: Request) -> JSONResponse:
         if not isinstance(upload, UploadFile):
             raise ApiError(400, "no_audio", "Send the recording as the file field 'content'.")
         language = _language(form.get("language"))
-        hints = form.get("special_words")
-        hint_count = len([h for h in hints.split(",") if h.strip()]) if isinstance(hints, str) else 0
+        hints = _hints(form.get("special_words"))
         data = await upload.read()
 
     try:
@@ -299,9 +316,9 @@ async def transcriptions(request: Request) -> JSONResponse:
         raise ApiError(err.status, err.code, err.message) from None
     samples = resample(samples, rate)
 
-    text = await gpus["asr"].run(engines.asr.transcribe, samples, 16_000, language)
+    text = await gpus["asr"].run(engines.asr.transcribe, samples, 16_000, language, hints)
     request.app.state.receipts.add(request_id)
-    _done("listen", request_id, started, lang=language, audio_s=f"{seconds:.1f}", hints=hint_count, words=len(text.split()))
+    _done("listen", request_id, started, lang=language, audio_s=f"{seconds:.1f}", hints=len(hints), words=len(text.split()))
     return JSONResponse(
         {"request_id": request_id, "text": text, "language": language, "duration": round(seconds, 2)},
         headers={"x-request-id": request_id},
