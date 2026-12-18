@@ -4,18 +4,44 @@
  *   1. Is the assistant on (owner switch) and configured (a model)? If not, the
  *      route answers 404: switched off, it does not exist.
  *   2. Who is asking — a signed-in user, else an HMAC of IP + day. Guests are
- *      welcome: an undecided shopper should not meet a sign-in wall.
+ *      welcome: an undecided shopper should not meet a sign-in wall. Voice is
+ *      the exception: a guest gets VOICE_GUEST_LIMIT spoken questions a day
+ *      (default 3), then a 401 with `signIn: true` (see `voiceGuestLimit()`).
  *   3. A burst limit (8 a minute) and the daily caps from the ledger.
  */
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { assistantState, type AiConfig } from "./config";
-import { checkQuota, clientKeyFor, type AiTask } from "./ledger";
+import { checkQuota, clientKeyFor, countToday, type AiTask } from "./ledger";
+import { voiceGuestLimit } from "./speech";
+import type { VoiceAllowance } from "./types";
 
 export type GateResult =
   | { ok: true; config: AiConfig; userId: string | null; clientKey: string }
   | { ok: false; response: NextResponse };
+
+/** What a guest sees once their spoken questions for the day are used. */
+export const GUEST_VOICE_USED =
+  "You've used today's free spoken questions. Sign in to keep talking (it's free), or type instead.";
+
+async function currentUserId(): Promise<string | null> {
+  try {
+    const { data } = await (await createClient()).auth.getUser();
+    return data.user?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A guest's daily allowance for `task`: their spoken questions, and the replies
+ * read out to them (two spare, for a reply that has to be fetched again).
+ */
+function guestLimitFor(task: AiTask): number {
+  const spoken = voiceGuestLimit();
+  return task === "speak" ? spoken + 2 : spoken;
+}
 
 export async function assistantGate(request: Request, task: AiTask): Promise<GateResult> {
   const state = await assistantState();
@@ -26,14 +52,9 @@ export async function assistantGate(request: Request, task: AiTask): Promise<Gat
     };
   }
 
-  let userId: string | null = null;
-  try {
-    const { data } = await (await createClient()).auth.getUser();
-    userId = data.user?.id ?? null;
-  } catch {
-    userId = null;
-  }
+  const userId = await currentUserId();
   const clientKey = clientKeyFor(request, userId);
+  const guestVoice = !userId && (task === "voice" || task === "speak");
 
   if (!(await rateLimit(`assistant:${task}:${clientKey}`, 8, 60))) {
     return {
@@ -45,7 +66,17 @@ export async function assistantGate(request: Request, task: AiTask): Promise<Gat
     };
   }
 
-  const quota = await checkQuota(clientKey, task, state.config);
+  const quota = await checkQuota(
+    clientKey,
+    task,
+    guestVoice ? { dailyLimit: guestLimitFor(task), globalDailyLimit: state.config.globalDailyLimit } : state.config
+  );
+  if (!quota.ok && guestVoice && quota.scope === "person") {
+    return {
+      ok: false,
+      response: NextResponse.json({ success: false, error: GUEST_VOICE_USED, signIn: true }, { status: 401 }),
+    };
+  }
   if (!quota.ok) {
     return {
       ok: false,
@@ -63,6 +94,18 @@ export async function assistantGate(request: Request, task: AiTask): Promise<Gat
   }
 
   return { ok: true, config: state.config, userId, clientKey };
+}
+
+/**
+ * Spoken questions left today: `left` is null for a signed-in shopper (only the
+ * assistant's usual daily limit applies). Read by the voice panel before the
+ * microphone opens, so a guest isn't asked to speak only to be turned away.
+ */
+export async function voiceAllowance(request: Request): Promise<VoiceAllowance> {
+  const limit = voiceGuestLimit();
+  if (await currentUserId()) return { signedIn: true, left: null, limit };
+  const used = await countToday(clientKeyFor(request, null), "voice");
+  return { signedIn: false, left: Math.max(0, limit - used), limit };
 }
 
 /**

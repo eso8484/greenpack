@@ -1,6 +1,6 @@
 import { after, NextResponse } from "next/server";
-import { assistantGate } from "@/lib/ai/gate";
-import { recordAiRequest } from "@/lib/ai/ledger";
+import { assistantGate, voiceAllowance } from "@/lib/ai/gate";
+import { countToday, recordAiRequest } from "@/lib/ai/ledger";
 import {
   cleanSpeech,
   forgetFiles,
@@ -10,7 +10,9 @@ import {
   speechHints,
   transcribe,
   translate,
+  voiceAvailable,
   voiceBudgetLeft,
+  voiceGuestLimit,
 } from "@/lib/ai/speech";
 import { isVoiceLanguage, VOICE_MAX_SECONDS } from "@/lib/ai/voice-languages";
 import { readCatalogue } from "@/lib/catalogue";
@@ -42,6 +44,16 @@ const SILENT_PEAK = 0.01;
 const TEXT_MAX = 400;
 
 const fail = (status: number, error: string) => NextResponse.json({ success: false, error }, { status });
+
+/**
+ * GET: may this shopper speak? `{ signedIn, left, limit }`; `left` is a guest's
+ * spoken questions left today (null when signed in). The panel asks before it
+ * opens the microphone, so a guest isn't asked to speak only to be turned away.
+ */
+export async function GET(request: Request) {
+  if (!(await voiceAvailable())) return fail(404, "Voice isn't available right now.");
+  return NextResponse.json({ success: true, data: await voiceAllowance(request) });
+}
 
 export async function POST(request: Request) {
   const speech = speechConfig();
@@ -121,6 +133,7 @@ export async function POST(request: Request) {
     return fail(422, "We couldn't make out any words. Try again, a little closer to the phone.");
   }
 
-  const data: VoiceResponse = { heard, english, language, seconds: Math.round(wav.seconds * 10) / 10 };
+  const left = gate.userId ? null : Math.max(0, voiceGuestLimit() - (await countToday(gate.clientKey, "voice")));
+  const data: VoiceResponse = { heard, english, language, seconds: Math.round(wav.seconds * 10) / 10, left };
   return NextResponse.json({ success: true, data });
 }

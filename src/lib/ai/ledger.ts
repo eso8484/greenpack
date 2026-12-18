@@ -36,6 +36,23 @@ export function clientKeyFor(request: Request, userId: string | null): string {
   return `ip:${digest.slice(0, 40)}`;
 }
 
+/** How many times this caller used `task` in the last 24 hours (0 if the ledger can't be read). */
+export async function countToday(clientKey: string, task: AiTask): Promise<number> {
+  try {
+    const { count, error } = await createAdminClient()
+      .from("ai_requests")
+      .select("id", { count: "exact", head: true })
+      .eq("client_key", clientKey)
+      .eq("task", task)
+      .gte("created_at", new Date(Date.now() - DAY_MS).toISOString());
+    if (error) throw error;
+    return count ?? 0;
+  } catch (err) {
+    console.error("[ai-ledger] count failed:", err instanceof Error ? err.message : err);
+    return 0;
+  }
+}
+
 export type QuotaCheck = { ok: true } | { ok: false; scope: "person" | "store" };
 
 export async function checkQuota(

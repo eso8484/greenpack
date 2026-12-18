@@ -36,6 +36,14 @@ export interface AssistantPick {
   budgetNote: string | null;
 }
 
+/** GET /api/assistant/voice: may this shopper speak? `left` is null when signed in. */
+export interface VoiceAllowance {
+  signedIn: boolean;
+  left: number | null;
+  /** A guest's spoken questions a day (VOICE_GUEST_LIMIT). */
+  limit: number;
+}
+
 export interface ChooseResponse {
   requestId: string | null;
   reply: string;
@@ -54,6 +62,8 @@ export interface VoiceResponse {
   english: string | null;
   language: VoiceLanguage;
   seconds: number;
+  /** A guest's spoken questions left today, after this one; null when signed in. */
+  left?: number | null;
 }
 
 /** POST /api/assistant/speak: the assistant's reply, read aloud. */

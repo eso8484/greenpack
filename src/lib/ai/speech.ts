@@ -13,6 +13,10 @@
  *   VOICE_DAILY_LIMIT   listening + speaking calls for the whole store per
  *                       24 h (default 150). Spitch bills per second of audio,
  *                       so this is the ceiling on the voice bill.
+ *   VOICE_GUEST_LIMIT   spoken questions a day for a shopper who isn't signed
+ *                       in (default 3; 0 = voice for signed-in shoppers only).
+ *                       After that the panel asks them to sign in. Signed-in
+ *                       shoppers get the assistant's AI_DAILY_LIMIT.
  *
  * Voice feeds the assistant, so it also needs the assistant to be on (the
  * owner's switch and a model): see `voiceAvailable()`.
@@ -49,6 +53,17 @@ export function speechConfig(): SpeechConfig | null {
     dailyLimit: Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100_000) : 150,
     timeoutMs: Number.isFinite(timeout) && timeout >= 5_000 ? Math.min(Math.round(timeout), 55_000) : 25_000,
   };
+}
+
+/**
+ * Spoken questions a day for a guest (see VOICE_GUEST_LIMIT). Guests are told
+ * apart only by their internet address, and every shopper shares the store's
+ * daily voice limit and one GPU, so a guest gets a taste and then signs in.
+ */
+export function voiceGuestLimit(): number {
+  const raw = process.env.VOICE_GUEST_LIMIT;
+  const limit = raw === undefined || raw.trim() === "" ? NaN : Number(raw);
+  return Number.isInteger(limit) && limit >= 0 ? Math.min(limit, 50) : 3;
 }
 
 /** Is voice on for shoppers right now? (A key, and the assistant itself on.) */

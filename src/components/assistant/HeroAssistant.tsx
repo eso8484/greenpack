@@ -1,10 +1,11 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { IconCamera, IconList, IconMic, IconSparkle } from "@/components/packages/icons";
 import { btnPrimary, btnSecondary } from "@/components/packages/styles";
 import type { AssistantTab } from "./HelpMeChoose";
+import { takeResumeVoice } from "./resume-voice";
 import { useCanRecordVoice } from "./use-can-record-voice";
 
 // The dialog (and everything it imports) loads on first use, never with the page.
@@ -25,6 +26,7 @@ const EXAMPLES: { label: string; prompt: string }[] = [
 
 type Session = { id: number; tab: AssistantTab; prompt?: string; photo?: File; voice?: boolean };
 
+
 /**
  * The homepage's ask box — the shopping assistant as the first thing a visitor
  * sees. Type who you're feeding, say it (while voice is on), snap a market
@@ -43,6 +45,14 @@ export default function HeroAssistant({ occasions, voice = false }: { occasions:
     setSession({ ...next, id: sessions.current });
   };
   const close = useCallback(() => setSession(null), []);
+
+  // Back from signing in to keep talking (?ask=voice): open the voice panel again.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (resumed.current || !canSpeak || !takeResumeVoice()) return;
+    resumed.current = true;
+    start({ tab: "describe", voice: true });
+  }, [canSpeak]);
 
   // Nothing typed opens the guided questions instead of doing nothing.
   const submit = (e?: FormEvent) => {

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { IconMic, IconSpeaker, IconSpinner, IconStop } from "@/components/packages/icons";
-import type { SpeakResponse, VoiceResponse } from "@/lib/ai/types";
+import type { SpeakResponse, VoiceAllowance, VoiceResponse } from "@/lib/ai/types";
 import {
   isVoiceLanguage,
   VOICE_LANGUAGES,
@@ -10,6 +10,7 @@ import {
   voiceLanguageLabel,
   type VoiceLanguage,
 } from "@/lib/ai/voice-languages";
+import { btnPrimary } from "@/components/packages/styles";
 import { newAudioContext, recordingToWav } from "@/lib/record-voice";
 
 const LANGUAGE_KEY = "gp-voice-language";
@@ -34,6 +35,32 @@ export function saveVoiceLanguage(language: VoiceLanguage) {
 
 /** A problem worth telling the shopper in these words (anything else gets a general message). */
 class VoiceProblem extends Error {}
+
+// May this shopper speak? Asked once a page, then kept up to date from each
+// answer. A guest gets a few spoken questions a day (VOICE_GUEST_LIMIT), then
+// signs in; `left` is null for a signed-in shopper.
+let allowance: Promise<VoiceAllowance | null> | null = null;
+function loadAllowance(): Promise<VoiceAllowance | null> {
+  allowance ??= fetch("/api/assistant/voice", { headers: { Accept: "application/json" } })
+    .then(async (res) => ((await res.json().catch(() => null)) as { data?: VoiceAllowance } | null)?.data ?? null)
+    .catch(() => null);
+  return allowance;
+}
+function updateAllowance(left: number) {
+  const before = allowance;
+  allowance = (before ?? Promise.resolve(null)).then((a) => (a && !a.signedIn ? { ...a, left } : a));
+}
+
+/** Sign in, then come back to this page with the voice panel open (see HeroAssistant). */
+function signInToTalk() {
+  const back = `${window.location.pathname}?ask=voice`;
+  // A full page load on purpose: signing in sets cookies the next page must see.
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+  window.location.assign(`/login?redirect=${encodeURIComponent(back)}`);
+}
+
+/** True while the microphone is on: a reply that arrives then waits instead of playing over it. */
+let recordingNow = false;
 
 const GENERAL_PROBLEM = "We couldn't hear that just now. Try again, or type instead.";
 
@@ -63,6 +90,7 @@ interface Recording {
 
 /** Microphone off, meter off. */
 function release(rec: Recording) {
+  recordingNow = false;
   cancelAnimationFrame(rec.frame);
   window.clearInterval(rec.timer);
   rec.stream.getTracks().forEach((track) => track.stop());
@@ -97,6 +125,15 @@ export default function VoiceRecorder({
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState<string | null>(null);
   const [seconds, setSeconds] = useState(0);
+  const [quota, setQuota] = useState<VoiceAllowance | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void loadAllowance().then((a) => alive && setQuota(a));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const usedUp = Boolean(quota && !quota.signedIn && quota.left === 0);
   const ids = useId();
   const ring = useRef<HTMLSpanElement>(null);
   const live = useRef<Recording | null>(null);
@@ -143,8 +180,22 @@ export default function VoiceRecorder({
       body.set("audio", clip.wav, "voice.wav");
       body.set("language", language);
       const res = await fetch("/api/assistant/voice", { method: "POST", body, signal: controller.signal });
-      const json = (await res.json().catch(() => null)) as { success?: boolean; error?: string; data?: VoiceResponse } | null;
+      const json = (await res.json().catch(() => null)) as
+        | { success?: boolean; error?: string; signIn?: boolean; data?: VoiceResponse }
+        | null;
+      if (json?.signIn) {
+        // A guest's spoken questions ran out (another tab, or since the panel opened).
+        updateAllowance(0);
+        setQuota((q) => (q ? { ...q, left: 0 } : { signedIn: false, left: 0, limit: 0 }));
+        setPhase("idle");
+        return;
+      }
       if (!res.ok || !json?.success || !json.data) throw new VoiceProblem(json?.error || GENERAL_PROBLEM);
+      const left = json.data.left;
+      if (typeof left === "number") {
+        updateAllowance(left);
+        setQuota((q) => (q ? { ...q, left } : q));
+      }
       setPhase("idle");
       heardRef.current(json.data);
     } catch (err) {
@@ -218,6 +269,7 @@ export default function VoiceRecorder({
       if (elapsed >= VOICE_MAX_SECONDS && recorder.state === "recording") recorder.stop();
     }, 200);
     setSeconds(0);
+    recordingNow = true;
     setPhase("recording");
   };
 
@@ -251,7 +303,7 @@ export default function VoiceRecorder({
           ? "Starting the microphone…"
           : variant === "panel"
             ? "Tap the microphone and speak"
-            : "Tap the microphone to answer";
+            : "Tap the microphone and answer";
   const large = variant === "panel";
 
   const micButton = (
@@ -263,7 +315,7 @@ export default function VoiceRecorder({
       aria-describedby={`${ids}-status`}
       data-autofocus={large ? true : undefined}
       className={`relative grid shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-gold/60 disabled:cursor-wait ${
-        large ? "h-24 w-24" : "h-12 w-12"
+        large ? "h-24 w-24" : "h-14 w-14"
       } ${recording ? "bg-gold text-forest-950" : "bg-forest text-gold hover:bg-forest-800 dark:bg-ivory dark:text-forest-950"}`}
     >
       <span
@@ -277,11 +329,56 @@ export default function VoiceRecorder({
         ) : recording ? (
           <IconStop className={large ? "h-9 w-9" : "h-5 w-5"} />
         ) : (
-          <IconMic className={large ? "h-10 w-10" : "h-5 w-5"} strokeWidth={1.8} />
+          <IconMic className={large ? "h-10 w-10" : "h-6 w-6"} strokeWidth={1.8} />
         )}
       </span>
     </button>
   );
+
+  // A guest's spoken questions for today are used: ask them to sign in instead of opening the microphone.
+  if (usedUp) {
+    return (
+      <div
+        className={`rounded-xl bg-white p-4 text-center ring-1 ring-forest/10 dark:bg-forest-900 dark:ring-white/10 ${
+          variant === "panel" ? "mx-auto max-w-md" : ""
+        }`}
+      >
+        <p className="font-semibold text-forest dark:text-ivory">You&apos;ve used today&apos;s free spoken questions</p>
+        <p className="mt-1 text-sm leading-relaxed text-ink-muted dark:text-ivory/65">
+          Sign in to keep talking to the assistant. It&apos;s free, and you&apos;ll come straight back here.
+        </p>
+        <div className="mt-3 flex flex-col items-center justify-center gap-2 sm:flex-row">
+          <button type="button" onClick={signInToTalk} className={btnPrimary}>
+            Sign in to keep talking
+          </button>
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="min-h-[44px] rounded-full px-4 text-sm font-medium text-ink-muted hover:text-forest dark:text-ivory/60 dark:hover:text-ivory"
+            >
+              Type instead
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  /** For a guest: how many spoken questions are left today, and the way to more. */
+  const guestNote =
+    quota && !quota.signedIn && typeof quota.left === "number" ? (
+      <p className="text-xs text-ink-muted dark:text-ivory/55">
+        {quota.left} free spoken {quota.left === 1 ? "question" : "questions"} left today ·{" "}
+        <button
+          type="button"
+          onClick={signInToTalk}
+          className="font-semibold text-forest underline underline-offset-2 hover:text-forest-800 dark:text-ivory"
+        >
+          Sign in for more
+        </button>
+      </p>
+    ) : null;
 
   if (variant === "inline") {
     return (
@@ -289,7 +386,7 @@ export default function VoiceRecorder({
         <div className="flex items-center gap-3">
           {micButton}
           <div className="min-w-0 flex-1">
-            <p id={`${ids}-status`} aria-live="polite" className="text-sm font-semibold text-forest dark:text-ivory">
+            <p id={`${ids}-status`} aria-live="polite" className="text-[15px] font-semibold text-forest dark:text-ivory">
               {status}
             </p>
             <p className="text-xs text-ink-muted dark:text-ivory/55">
@@ -322,6 +419,9 @@ export default function VoiceRecorder({
               · up to {VOICE_MAX_SECONDS} seconds
             </p>
           </div>
+        </div>
+        <div className="mt-2 flex items-center justify-between gap-2 border-t border-forest/10 pt-1 dark:border-white/10">
+          <div className="min-w-0">{guestNote}</div>
           <button
             type="button"
             onClick={cancel}
@@ -377,6 +477,7 @@ export default function VoiceRecorder({
       <p id={`${ids}-status`} aria-live="polite" className="mt-4 text-sm font-semibold text-forest dark:text-ivory">
         {status}
       </p>
+      {!recording && guestNote && <div className="mt-1.5">{guestNote}</div>}
       {recording && (
         <>
           <p className="mt-1 text-xs text-ink-muted dark:text-ivory/55">
@@ -424,6 +525,12 @@ export function Heard({ heard }: { heard: VoiceResponse }) {
 const spokenReplies = new Map<string, Promise<SpeakResponse>>();
 /** The reply being read out, if any: the microphone stops it before it listens. */
 let nowPlaying: HTMLAudioElement | null = null;
+/**
+ * Replies already played once by themselves. Shown again (after "Say it again",
+ * or any re-render that mounts the bubble anew) they wait for a tap: an answer
+ * that starts over by itself sounds like the assistant repeating itself.
+ */
+const autoPlayed = new Set<string>();
 
 function fetchSpoken(speech: { text: string; token: string }, language: VoiceLanguage): Promise<SpeakResponse> {
   const key = `${language}|${speech.token}`;
@@ -453,6 +560,8 @@ function fetchSpoken(speech: { text: string; token: string }, language: VoiceLan
 export function SpokenReply({ speech, language }: { speech: { text: string; token: string }; language: VoiceLanguage }) {
   const [state, setState] = useState<"loading" | "ready" | "playing" | "failed">("loading");
   const [said, setSaid] = useState<string | null>(null);
+  /** Played at least once: the button then offers to play it again. */
+  const [played, setPlayed] = useState(false);
   const player = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -468,14 +577,24 @@ export function SpokenReply({ speech, language }: { speech: { text: string; toke
         audio = sound;
         sound.onplay = () => {
           nowPlaying = sound;
-          if (alive) setState("playing");
+          if (alive) {
+            setState("playing");
+            setPlayed(true);
+          }
         };
         sound.onpause = () => alive && setState("ready");
         sound.onended = () => alive && setState("ready");
         player.current = sound;
         setSaid(data.text);
         setState("ready");
-        void sound.play().catch(() => {});
+        // Once, and not over the shopper's own voice: otherwise it waits for a tap.
+        const key = `${language}|${speech.token}`;
+        if (autoPlayed.has(key)) {
+          setPlayed(true);
+        } else if (!recordingNow) {
+          autoPlayed.add(key);
+          void sound.play().catch(() => autoPlayed.delete(key));
+        }
       })
       .catch(() => {
         if (alive) setState("failed");
@@ -519,18 +638,34 @@ export function SpokenReply({ speech, language }: { speech: { text: string; toke
       >
         {state === "loading" ? (
           <>
-            <IconSpinner className="h-4 w-4" /> Getting the answer ready to read out…
+            <IconSpinner className="h-4 w-4" /> Preparing the spoken answer…
           </>
         ) : state === "playing" ? (
           <>
-            <IconStop className="h-4 w-4" /> Stop
+            <SpeakingBars /> Speaking · Stop
           </>
         ) : (
           <>
-            <IconSpeaker className="h-4 w-4" /> Listen{language !== "en" ? ` in ${voiceLanguageLabel(language)}` : ""}
+            <IconSpeaker className="h-4 w-4" /> {played ? "Play again" : "Listen"}
+            {language !== "en" ? ` in ${voiceLanguageLabel(language)}` : ""}
           </>
         )}
       </button>
     </div>
+  );
+}
+
+/** Three bars that move while the answer is being read out. */
+function SpeakingBars() {
+  return (
+    <span aria-hidden className="inline-flex h-4 w-4 items-end justify-center gap-[2px]">
+      {[0, 150, 300].map((delay) => (
+        <span
+          key={delay}
+          className="w-[3px] animate-pulse rounded-full bg-current"
+          style={{ height: delay === 150 ? "100%" : "60%", animationDelay: `${delay}ms` }}
+        />
+      ))}
+    </span>
   );
 }

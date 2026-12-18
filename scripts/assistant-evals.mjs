@@ -12,6 +12,8 @@
  * (AI_DAILY_LIMIT per task, per caller), so run it against a server whose limit
  * allows ~15 calls, or with AI_DAILY_LIMIT raised for the run.
  *
+ * EVAL_ONLY=spoken (comma-separated words) runs only the matching scenarios.
+ *
  * Exit code 0 only when every scenario passes. "Rule-based" means the model
  * failed or answered off-list and the server's fallback answered instead — it
  * counts as a failure here, because these evals are about the model.
@@ -57,6 +59,31 @@ const SCENARIOS = [
     (d.covered ?? []).some((n) => /noodles/i.test(n)) || "should read Indomie as instant noodles",
     (d.notStocked ?? []).some((n) => /ogbono/i.test(n)) || "should flag ogbono as not stocked",
   ]],
+  // Spoken questions (channel "voice"): the answer is read aloud, so it must be short, must not
+  // end with an offer ("Would you like to change…?"), and a reply must not describe the box again.
+  ["Spoken: family of five", choose(null, null, "We are five at home with three children. We need food for the month.", { channel: "voice" }), (d) => [
+    d.pick?.slug === "family" || "should pick Family for 5",
+    !d.followUp || `should ask nothing (it knows who and how many), asked: ${d.followUp}`,
+    (d.reply ?? "").length <= 220 || `spoken reply too long (${(d.reply ?? "").length} characters)`,
+    !d.speech || d.speech.text.length <= 350 || `read-aloud text too long (${d.speech.text.length})`,
+  ]],
+  ["Spoken: who not said", choose(null, null, "I want to buy foodstuff.", { channel: "voice" }), (d) => [
+    /\?\s*$/.test(d.followUp ?? "") || "should ask who it's for or how many people",
+  ]],
+  ["Spoken reply: no beans", choose("household", 5, "We are five at home.", {
+    channel: "voice",
+    history: [
+      { role: "assistant", text: "The Family Package fits five people for a month. It has rice, beans, garri, semovita and cooking oil." },
+      { role: "user", text: "Please take out the beans." },
+    ],
+  }), (d) => [
+    d.pick?.slug === "family" || "should keep the Family package",
+    (d.pick?.customisation?.changes ?? []).some((c) => /beans/i.test(c.name) && c.to === 0) ||
+      (d.pick?.notApplied ?? []).length > 0 ||
+      "should take the beans out (or say why it couldn't)",
+    (d.reply ?? "").length <= 200 || `should only say what changed (${(d.reply ?? "").length} characters): ${d.reply}`,
+    !d.followUp || `should ask nothing, asked: ${d.followUp}`,
+  ]],
   ["Small student list", list("semo 2kg\nindomie 20\neggs\nmilo", 1), (d) => [
     d.pick?.slug === "student" || "should pick the Student package",
     (d.covered ?? []).some((n) => /malt|chocolate/i.test(n)) || "should read Milo as the malt drink",
@@ -90,7 +117,9 @@ async function run([name, req, checks]) {
 }
 
 const results = [];
-const queue = [...SCENARIOS];
+// EVAL_ONLY="spoken,list" runs only the scenarios whose names contain one of those words.
+const only = (process.env.EVAL_ONLY || "").toLowerCase().split(",").map((w) => w.trim()).filter(Boolean);
+const queue = SCENARIOS.filter(([name]) => !only.length || only.some((w) => name.toLowerCase().includes(w)));
 await Promise.all(
   Array.from({ length: CONCURRENCY }, async () => {
     while (queue.length) results.push(await run(queue.shift()));

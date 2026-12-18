@@ -545,9 +545,12 @@ broken. An empty ask opens the guided questions. The dialog's code still loads o
   photo**. Guests are keyed by an HMAC of IP + day. Caps: `AI_DAILY_LIMIT` per person per task,
   `AI_GLOBAL_DAILY_LIMIT` for the store. Conversion: `/api/cart/items` with `ai_request_id` marks the
   recommendation accepted; `order_items.ai_request_id` (validated) ties a paid line to it.
-- **Evals.** `npm run assistant:evals -- <base-url>` runs 9 fixed shopper scenarios (students, family
-  without beans, 9 people, birthday, prompt injection, Pidgin, market list with local names) against a
-  live server. Run it before changing the model or a prompt. 2026-12-10 baseline: 9/9 on the free
+- **Evals.** `npm run assistant:evals -- <base-url>` runs 12 fixed shopper scenarios (students, family
+  without beans, 9 people, birthday, prompt injection, Pidgin, market list with local names, and since
+  2026-12-18 three spoken ones: a short answer, a question only when who/how many is missing, a reply
+  that says only what changed) against a live server; `EVAL_ONLY=spoken` runs the matching ones. Run it
+  before changing the model or a prompt. 2026-12-18, the free model on OpenRouter directly: 12/12
+  (three needed a second run: the free model timed out). 2026-12-10 baseline: 9/9 on the free
   `nvidia/nemotron-3.5-super-vl:free` (median 10 s; free models are slow and rate-limited — production
   needs a paid model). 2026-12-14, live through the `greenpack-shop` combo: 9/9, median 9.5 s.
 
@@ -582,13 +585,39 @@ answer 404.
   `speech: {text, token}`: the reply signed with an HMAC (`speakToken`). **`POST /api/assistant/speak`**
   reads out only text carrying a valid token (403 otherwise, so it can't be used as a free
   text-to-speech service), translates it for ha/yo/ig, and returns a 64 kbps MP3 as base64 (voices remi,
-  amina, sade, ngozi). `SpokenReply` plays it at once with Stop / Listen, shows the translated text,
-  and the microphone pauses it before listening. Typed questions are never read out.
+  amina, sade, ngozi). `SpokenReply` plays it at once with Stop / Play again, shows the translated
+  text, and the microphone pauses it before listening. Typed questions are never read out.
+- **Short, and said once (2026-12-18).** The owner heard every spoken answer run ~24 s: each restated
+  the whole box and ended with an offer ("Would you like to change the quantity of any of those?"),
+  which, read aloud, sounded like a second message from nowhere. Now:
+  - a spoken question adds `VOICE_RULES` to the prompt (one or two sentences, under 160 characters, no
+    item lists), and every reply to a follow-up says only what changed;
+  - `followUp` is kept only when it asks something (`realQuestion()` drops offers), and the prompt
+    asks one only when who it's for or how many is unknown;
+  - `spokenText()` reads at most 220 characters of the reply, cut at a sentence end, plus a question of
+    at most 120: about 13 + 7 seconds;
+  - a reply plays by itself **once** (`autoPlayed`); shown again it waits for a tap, and it never
+    starts while the microphone is on (`recordingNow`).
+  Measured: first answers ~80–110 characters (5–7 s spoken).
+- **Answering back.** After a spoken question the reply step opens on the microphone ("Tap the
+  microphone and answer", "Type instead" beside it). "Not what you said? Say it again" under the
+  latest spoken message drops the assistant's last answer and listens again (the first question goes
+  back to the voice panel). The assistant's question shows as "Question for you".
 - **Nothing kept.** Spitch stores uploads and generated audio, so after each request `forgetFiles()`
   (run in `after()`) finds our files by request id (paging, one retry) and deletes them. The ledger
   records language, seconds, whether it was translated and a word count, never the words.
+- **Guests get a taste (decided 2026-12-18).** Typed help stays open to everyone, but a guest gets
+  `VOICE_GUEST_LIMIT` (default 3; 0 = signed-in only) spoken questions a day, and replies read out up
+  to that plus 2. Why: guests are told apart only by IP, and every shopper shares one GPU and the
+  store's daily voice limit, so one abuser could use it up. `GET /api/assistant/voice` answers
+  `{signedIn, left, limit}` and the panel asks before opening the microphone: "N free spoken questions
+  left today · Sign in for more", and at 0 "Sign in to keep talking" instead of the microphone (the
+  gate answers 401 `signIn: true` too). Sign-in returns to `<page>?ask=voice`, which `HeroAssistant`
+  and `AssistantLauncher` turn back into the open voice panel (`takeResumeVoice()`).
 - **Caps and cost.** The assistant's gate applies (8/min burst, `AI_DAILY_LIMIT` per person per task),
-  plus `VOICE_DAILY_LIMIT` (default 150) listening and speaking calls a day for the whole store. Spitch
+  plus `VOICE_DAILY_LIMIT` (default 150) listening and speaking calls a day for the whole store. On the
+  self-hosted server a call costs nothing extra (the GPU is paid by the hour); the Spitch prices below
+  apply only if the store goes back to Spitch. Spitch
   charges $0.00042 a second to listen, $0.0014 a second to speak and $1 per 10,000 words translated:
   roughly 1–2 US cents for a spoken question with a spoken answer. A 401/402/403 from Spitch (bad key,
   no credit) shows "Voice is resting for now. Please type instead."
@@ -1696,6 +1725,7 @@ SPITCH_API_KEY=                    # Voice ordering (Spitch) — server-only. Un
 SPITCH_BASE_URL=                   # Defaults to https://api.spitch.app
 SPITCH_TIMEOUT_MS=                 # Per voice call (default 25000, at most 55000). 50000 for the self-hosted server
 VOICE_DAILY_LIMIT=                 # Voice listening + speaking calls per 24 h for the whole store (default 150)
+VOICE_GUEST_LIMIT=                 # Spoken questions a day for a guest (default 3; 0 = signed-in shoppers only)
 ADMIN_GATE_SECRET=                 # The admin console's door key — server-only, NEVER prefix with
                                    # NEXT_PUBLIC_ (that inlines it into the client bundle). Unset, the
                                    # console serves 404s and nothing else: it fails CLOSED, deliberately
@@ -1745,7 +1775,7 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `src/lib/customisation.ts` / `src/lib/units.ts` | The one customisation pricing rule (swap pricing) / unit formatting and parsing — both client-safe |
 | `src/lib/catalogue.ts` / `src/lib/store-settings.ts` | Item catalogue reads (dual path) / the owner's switches (fail closed, 30 s cache) |
 | `src/lib/ai/` | The assistant: config, model, run, gate, ledger, catalogue context, choose, list, gift-note, pick |
-| `src/components/assistant/` | HeroAssistant (the homepage's ask box), AssistantLauncher (/packages), HelpMeChoose dialog (lazy, portalled), PickCard, GiftNoteHelper, VoiceRecorder (+ `Heard`, `SpokenReply`) |
+| `src/components/assistant/` | HeroAssistant (the homepage's ask box), AssistantLauncher (/packages), HelpMeChoose dialog (lazy, portalled), PickCard, GiftNoteHelper, VoiceRecorder (+ `Heard`, `SpokenReply`, the guest voice allowance), `resume-voice.ts` (reopen voice after sign-in) |
 | `src/lib/ai/speech.ts` | Voice: the Spitch calls (listen, translate, speak, delete files), the store-wide voice cap, the read-aloud token |
 | `src/lib/wav.ts` / `src/lib/record-voice.ts` | WAV encode, parse and peak (client-safe; the server's check too) / browser recording → 16 kHz mono WAV |
 | `scripts/generate-package-seed.mjs` / `scripts/assistant-evals.mjs` | SQL seed for 027 from the TS data / the assistant's scenario evals |

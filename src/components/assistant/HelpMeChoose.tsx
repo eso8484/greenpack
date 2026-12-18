@@ -348,6 +348,8 @@ function DescribePanel({
   /** The language the current answer should be read out in; null when the question was typed. */
   const [answerVoice, setAnswerVoice] = useState<VoiceLanguage | null>(null);
   const [replyByVoice, setReplyByVoice] = useState(false);
+  /** The conversation before the last spoken answer, so a misheard one can be said again. */
+  const [undo, setUndo] = useState<{ result: ChooseResponse; history: ChatTurn[]; answerVoice: VoiceLanguage | null } | null>(null);
 
   const chooseLanguage = (next: VoiceLanguage) => {
     setLanguage(next);
@@ -370,6 +372,8 @@ function DescribePanel({
       setResult(data);
       setHistory(nextHistory);
       setAnswerVoice(spokenIn);
+      // Asked by voice: the shopper answers by voice too, unless they choose to type.
+      setReplyByVoice(Boolean(spokenIn));
       return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
@@ -404,6 +408,7 @@ function DescribePanel({
   const begin = () => {
     setOpening(openingLine());
     setOpeningHeard(null);
+    setUndo(null);
     setBusy(true);
     setError(null);
     void request([], notes);
@@ -414,6 +419,7 @@ function DescribePanel({
     const words = heard.english ?? heard.heard;
     setOpening(heard.heard);
     setOpeningHeard(heard);
+    setUndo(null);
     setNotes(words);
     setBusy(true);
     setError(null);
@@ -424,6 +430,7 @@ function DescribePanel({
     const text = spoken ? (spoken.english ?? spoken.heard) : answer.trim();
     if (!result || !text || busy) return;
     if (spoken) setHeardTurns((turns) => ({ ...turns, [text]: spoken }));
+    setUndo(spoken ? { result, history, answerVoice } : null);
     const turns: ChatTurn[] = [
       ...history,
       { role: "assistant" as const, text: [result.reply, result.followUp].filter(Boolean).join(" ") },
@@ -441,6 +448,7 @@ function DescribePanel({
 
   const startOver = () => {
     setResult(null);
+    setUndo(null);
     setHistory([]);
     setOpening(null);
     setOpeningHeard(null);
@@ -448,6 +456,26 @@ function DescribePanel({
     setAnswerVoice(null);
     setReplyByVoice(false);
     setError(null);
+  };
+
+  /**
+   * The assistant misheard: forget its last answer and listen again. The first
+   * question goes back to the voice panel; a later one restores the conversation
+   * as it was before it.
+   */
+  const sayAgain = () => {
+    if (busy) return;
+    setError(null);
+    if (history.length === 0 || !undo) {
+      startOver();
+      setVoiceMode(true);
+      return;
+    }
+    setResult(undo.result);
+    setHistory(undo.history);
+    setAnswerVoice(undo.answerVoice);
+    setUndo(null);
+    setReplyByVoice(true);
   };
 
   /** A user message: their own words, with the mic and the English when it was spoken. */
@@ -461,12 +489,31 @@ function DescribePanel({
 
   // A failed first question goes back to the form, with what was typed still there.
   if (opening !== null && (busy || result)) {
+    const lastTurn = history[history.length - 1];
+    // The latest thing the shopper said, if it was spoken: it can be said again.
+    const lastHeard =
+      result && !busy ? (history.length === 0 ? openingHeard : lastTurn?.role === "user" ? heardTurns[lastTurn.text] : null) : null;
+    const sayAgainLink = lastHeard && canSpeak && (
+      <p className="-mt-2 text-right">
+        <button
+          type="button"
+          onClick={sayAgain}
+          className="min-h-[40px] text-[13px] font-medium text-ink-muted underline underline-offset-4 hover:text-forest dark:text-ivory/60 dark:hover:text-ivory"
+        >
+          Not what you said? Say it again
+        </button>
+      </p>
+    );
     return (
       <div className="space-y-4">
         <UserBubble>{said(opening, openingHeard)}</UserBubble>
+        {history.length === 0 && sayAgainLink}
         {history.map((turn, i) =>
           turn.role === "user" ? (
-            <UserBubble key={i}>{said(turn.text, heardTurns[turn.text])}</UserBubble>
+            <div key={i} className="space-y-4">
+              <UserBubble>{said(turn.text, heardTurns[turn.text])}</UserBubble>
+              {i === history.length - 1 && sayAgainLink}
+            </div>
           ) : (
             <AiBubble key={i}>
               <p>{turn.text}</p>
@@ -477,7 +524,14 @@ function DescribePanel({
           <div className="space-y-4" aria-live="polite">
             <AiBubble>
               <p>{result.reply}</p>
-              {result.followUp && <p className="mt-2 font-medium text-forest dark:text-ivory">{result.followUp}</p>}
+              {result.followUp && (
+                <p className="mt-3 rounded-lg bg-gold/10 px-3 py-2 font-medium text-forest dark:text-ivory">
+                  <span className="block text-[11px] font-semibold uppercase tracking-[0.14em] text-gold-700 dark:text-gold">
+                    Question for you
+                  </span>
+                  {result.followUp}
+                </p>
+              )}
               {answerVoice && result.speech && (
                 <SpokenReply key={result.speech.token} speech={result.speech} language={answerVoice} />
               )}

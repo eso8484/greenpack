@@ -1,10 +1,11 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { IconList, IconMic, IconSparkle } from "@/components/packages/icons";
 import { btnGhostOnDark } from "@/components/packages/styles";
 import type { AssistantTab } from "./HelpMeChoose";
+import { takeResumeVoice } from "./resume-voice";
 import { useCanRecordVoice } from "./use-can-record-voice";
 
 // The dialog (and everything it imports) loads on the first tap, never with the page.
@@ -27,6 +28,14 @@ export default function AssistantLauncher({ occasions, voice = false }: { occasi
     setByVoice(spoken);
     setOpen(true);
   };
+
+  // Back from signing in to keep talking (?ask=voice): open the voice panel again.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (resumed.current || !canSpeak || !takeResumeVoice()) return;
+    resumed.current = true;
+    start("describe", true);
+  }, [canSpeak]);
 
   return (
     <>

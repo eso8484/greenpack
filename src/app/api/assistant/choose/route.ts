@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { assistantGate } from "@/lib/ai/gate";
-import { ChooseInputSchema, runChoose } from "@/lib/ai/choose";
+import { ChooseInputSchema, runChoose, spokenText } from "@/lib/ai/choose";
 import { loadAssistantCatalogue } from "@/lib/ai/catalogue-context";
 import { recordAiRequest } from "@/lib/ai/ledger";
 import { speakToken, speechConfig } from "@/lib/ai/speech";
@@ -54,7 +54,9 @@ export async function POST(request: Request) {
 
   // A spoken question gets a spoken answer: sign the reply so /api/assistant/speak
   // will read it out (and nothing else). Typed questions are never read out.
-  const spoken = [outcome.reply, outcome.followUp].filter(Boolean).join(" ").trim();
+  // Kept short (spokenText): a long answer read aloud is hard to follow, and it
+  // holds the voice server for everyone else.
+  const spoken = parsed.data.channel === "voice" ? spokenText(outcome.reply, outcome.followUp) : "";
   const speech =
     parsed.data.channel === "voice" && speechConfig() && spoken ? { text: spoken, token: speakToken(spoken) } : null;
 

@@ -29,7 +29,7 @@ export const ChooseInputSchema = z.object({
     .max(8)
     .optional()
     .default([]),
-  /** How the shopper asked: typed, or spoken (/api/assistant/voice). For the ledger only. */
+  /** How the shopper asked: typed, or spoken (/api/assistant/voice). A spoken question gets a short answer, read aloud. */
   channel: z.enum(["text", "voice"]).optional().default("text"),
 });
 export type ChooseInput = z.infer<typeof ChooseInputSchema>;
@@ -49,7 +49,10 @@ const ChooseOutput = z.object({
       })
     )
     .describe("Only changes the shopper asked for or clearly implied. Empty if none."),
-  followUp: z.string().nullable().describe("One short question if key details are missing, else null."),
+  followUp: z
+    .string()
+    .nullable()
+    .describe("Null, unless who it's for or how many people is still unknown: then one short question about that. Never an offer."),
 });
 
 const SYSTEM = `You are the shopping assistant for Green Pack Delight, a food-package store in Abuja, Nigeria. You help one shopper choose ONE package size that fits them, and optionally adjust what is inside.
@@ -66,10 +69,14 @@ How to choose:
 - A gift: the gift box whose occasion matches. Gift boxes are treats, not a month of food.
 - With a budget, prefer what fits it; the website checks the price.
 - If they cannot eat something, dislike it, or want more of it, add "changes": only codes marked "changeable" in PACKAGES (units = the total they want, 0 to take it out), or codes in ITEMS THAT CAN BE ADDED (units = how many of that item's unit). At most 6 changes. If no changes are available, make none.
-- If who it is for or how many people is missing, still give your best recommendation and ask ONE short follow-up question.
+- If who it is for or how many people is still unknown after the whole conversation, give your best recommendation anyway and ask ONE short follow-up question about it. Otherwise "followUp" is null. Never use "followUp" to offer changes or ask whether they want anything else: the page already lets them change the box.
 
 Write "reply" in 1–3 short, warm sentences. If the shopper writes in Nigerian Pidgin, you may reply in simple Pidgin.
+When the shopper is replying to you (there are earlier messages), answer only what they just said, in one or two sentences: say what you changed, or answer their question. Don't describe the package again unless you switched to a different one.
 Codes are for "changes" and "size" only: in "reply", "reasons" and "followUp" use the names the shopper sees, never a code like i12 or [family].`;
+
+/** Added for a spoken question: the reply is read aloud, so it has to be short. */
+const VOICE_RULES = `The shopper SPOKE this, and your "reply" will be read aloud to them. Keep "reply" to one or two short sentences, under 160 characters: the package and the one thing that matters most to them. No lists of items: the screen shows what's inside.`;
 
 function contextBlock(cat: AssistantCatalogue): string {
   return `PACKAGES:\n${cat.packagesText}\n\nITEMS THAT CAN BE ADDED:\n${
@@ -167,6 +174,53 @@ export function fallbackChoose(cat: AssistantCatalogue, input: ChooseInput): {
   };
 }
 
+/**
+ * Keep a follow-up only if it asks something. Free models end almost every
+ * answer with an offer ("Would you like to change the quantity of any of
+ * those?"), which, read aloud after the answer, sounded like a second message
+ * from nowhere (2026-12-18). The page already offers changes.
+ */
+export function realQuestion(text: string): string | null {
+  const q = text.trim();
+  if (!q) return null;
+  const offer =
+    /\b(would|do)\s+you\s+(like|want|wish|prefer)\b/i.test(q) ||
+    /\b(shall|should|can|could|may)\s+(i|we)\b/i.test(q) ||
+    /\bwant me to\b|\banything else\b|\blet me know\b|\bif you('d| would) like\b/i.test(q);
+  if (offer) return null;
+  return q;
+}
+
+/** At most `max` characters of `text`, ending at a sentence end when there is one. */
+function sentencesUpTo(text: string, max: number): string {
+  const t = text.trim();
+  if (t.length <= max) return t;
+  let out = "";
+  for (const sentence of t.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) ?? [t]) {
+    if ((out + sentence).trim().length > max) break;
+    out += sentence;
+  }
+  if (out.trim()) return out.trim();
+  // One very long sentence: stop at a word, and end it.
+  const cut = t.slice(0, max);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 1)).replace(/[\s,;:–-]+$/, "")}.`;
+}
+
+/** The longest reply read aloud, about 13 seconds of speech; and the longest question, about 7. */
+export const SPOKEN_REPLY_MAX = 220;
+export const SPOKEN_QUESTION_MAX = 120;
+
+/**
+ * What is read aloud for a spoken question: the reply, cut to a sentence end
+ * if the model wrote too much, then the follow-up question when there is one.
+ */
+export function spokenText(reply: string, followUp: string | null): string {
+  return [sentencesUpTo(reply, SPOKEN_REPLY_MAX), followUp ? sentencesUpTo(followUp, SPOKEN_QUESTION_MAX) : ""]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+}
+
 export interface ChooseOutcome {
   reply: string;
   followUp: string | null;
@@ -203,7 +257,7 @@ export async function runChoose(config: AiConfig, cat: AssistantCatalogue, input
   try {
     const run = await runStructured({
       config,
-      system: `${SYSTEM}\n\n${contextBlock(cat)}`,
+      system: `${SYSTEM}${input.channel === "voice" ? `\n\n${VOICE_RULES}` : ""}\n\n${contextBlock(cat)}`,
       messages: messagesFor(input),
       schema: ChooseOutput,
       maxOutputTokens: 2500,
@@ -229,7 +283,7 @@ export async function runChoose(config: AiConfig, cat: AssistantCatalogue, input
     const reasons = (out.reasons ?? []).map((r) => cleanModelText(String(r), 120)).filter(Boolean).slice(0, 3);
     return {
       reply: cleanModelText(out.reply ?? "", 420) || `The ${ref.pkg.name} is a good fit.`,
-      followUp: out.followUp ? cleanModelText(out.followUp, 160) || null : null,
+      followUp: realQuestion(out.followUp ? cleanModelText(out.followUp, 160) : ""),
       pick: buildPick(cat, ref, {
         boxes: Number.isFinite(out.boxes) ? out.boxes : 1,
         reasons,
