@@ -18,7 +18,7 @@
  * the storefront down with it. The caps fail open on a read error for the same
  * reason the site's rate limiter does; the global ceiling is the backstop.
  */
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { clientIp } from "@/lib/rate-limit";
 
@@ -28,12 +28,37 @@ export type AiTask = "choose" | "list" | "gift_note" | "voice" | "speak";
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** 'user:<uuid>' when signed in; otherwise an HMAC of the IP and today's date. */
+const keySalt = () => process.env.AI_CLIENT_SALT || process.env.SUPABASE_SERVICE_ROLE_KEY || "green-pack-delight";
+
 export function clientKeyFor(request: Request, userId: string | null): string {
   if (userId) return `user:${userId}`;
-  const salt = process.env.AI_CLIENT_SALT || process.env.SUPABASE_SERVICE_ROLE_KEY || "green-pack-delight";
   const day = new Date().toISOString().slice(0, 10);
-  const digest = createHmac("sha256", salt).update(`${clientIp(request)}|${day}`).digest("hex");
+  const digest = createHmac("sha256", keySalt()).update(`${clientIp(request)}|${day}`).digest("hex");
   return `ip:${digest.slice(0, 40)}`;
+}
+
+/**
+ * A guest's browser, for counting their free spoken questions. An IP alone
+ * won't do: Nigerian mobile networks put many customers behind one address, so
+ * strangers would use up each other's questions (and on 2026-12-18 a phone and
+ * a laptop on one home connection did). Set by GET /api/assistant/voice,
+ * readable only by /api/assistant/*. A random id, nothing about the person.
+ */
+export const GUEST_VOICE_COOKIE = "gp_voice_guest";
+
+export function newGuestId(): string {
+  return randomBytes(16).toString("hex");
+}
+
+/** The guest id from the request's cookie, if it has a well-formed one. */
+export function guestIdFrom(request: Request): string | null {
+  const cookies = request.headers.get("cookie") ?? "";
+  const match = cookies.match(new RegExp(`(?:^|;\\s*)${GUEST_VOICE_COOKIE}=([a-f0-9]{32})(?:;|$)`));
+  return match ? match[1] : null;
+}
+
+export function guestKeyFor(id: string): string {
+  return `guest:${createHmac("sha256", keySalt()).update(`guest|${id}`).digest("hex").slice(0, 40)}`;
 }
 
 /**

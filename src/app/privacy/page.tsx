@@ -121,6 +121,7 @@ export default function PrivacyPage() {
               <li>Maintain your login session</li>
               <li>Remember your theme preferences (light/dark mode)</li>
               <li>Store your wishlist and cart items</li>
+              <li>Count the free spoken questions you can ask our shopping assistant without an account (a random number, nothing about you)</li>
               <li>Improve platform performance</li>
             </ul>
             <p className="mt-2">You can manage cookie settings through your browser preferences.</p>

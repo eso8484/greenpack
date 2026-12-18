@@ -608,8 +608,15 @@ answer 404.
   records language, seconds, whether it was translated and a word count, never the words.
 - **Guests get a taste (decided 2026-12-18).** Typed help stays open to everyone, but a guest gets
   `VOICE_GUEST_LIMIT` (default 3; 0 = signed-in only) spoken questions a day, and replies read out up
-  to that plus 2. Only calls that worked count (`ok`), so our server failing doesn't use them up. Why: guests are told apart only by IP, and every shopper shares one GPU and the
-  store's daily voice limit, so one abuser could use it up. `GET /api/assistant/voice` answers
+  to that plus 2. Only calls that worked count (`ok`), so our server failing doesn't use them up. Why:
+  every shopper shares one GPU and the store's daily voice limit, so one abuser could use it up.
+  **Counted per browser, not per IP**: `GET /api/assistant/voice` sets `gp_voice_guest` (a random id,
+  httpOnly, path `/api/assistant`, a year), and the gate keys a guest's voice rows on its HMAC. Nigerian
+  mobile networks put many customers behind one address, so an IP key let strangers use up each other's
+  questions (on 2026-12-18 the owner's phone and this laptop, on one home connection, shared them).
+  `VOICE_GUEST_IP_LIMIT` (default 30) spoken questions a day from all guests on one address is the
+  ceiling for a guest who keeps clearing the cookie (`rateLimit`, fails open). The privacy page lists
+  the cookie. `GET /api/assistant/voice` answers
   `{signedIn, left, limit}` and the panel asks before opening the microphone: "N free spoken questions
   left today · Sign in for more", and at 0 "Sign in to keep talking" instead of the microphone (the
   gate answers 401 `signIn: true` too). Sign-in returns to `<page>?ask=voice`, which `HeroAssistant`
@@ -1726,6 +1733,7 @@ SPITCH_BASE_URL=                   # Defaults to https://api.spitch.app
 SPITCH_TIMEOUT_MS=                 # Per voice call (default 25000, at most 55000). 50000 for the self-hosted server
 VOICE_DAILY_LIMIT=                 # Voice listening + speaking calls per 24 h for the whole store (default 150)
 VOICE_GUEST_LIMIT=                 # Spoken questions a day for a guest (default 3; 0 = signed-in shoppers only)
+VOICE_GUEST_IP_LIMIT=              # Spoken questions a day from all guests on one IP together (default 30)
 ADMIN_GATE_SECRET=                 # The admin console's door key — server-only, NEVER prefix with
                                    # NEXT_PUBLIC_ (that inlines it into the client bundle). Unset, the
                                    # console serves 404s and nothing else: it fails CLOSED, deliberately

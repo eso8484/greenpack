@@ -6,15 +6,16 @@
  *   2. Who is asking — a signed-in user, else an HMAC of IP + day. Guests are
  *      welcome: an undecided shopper should not meet a sign-in wall. Voice is
  *      the exception: a guest gets VOICE_GUEST_LIMIT spoken questions a day
- *      (default 3), then a 401 with `signIn: true` (see `voiceGuestLimit()`).
+ *      (default 3), counted per browser (a cookie), then a 401 with
+ *      `signIn: true` (see `voiceGuestLimit()`).
  *   3. A burst limit (8 a minute) and the daily caps from the ledger.
  */
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { rateLimit } from "@/lib/rate-limit";
 import { assistantState, type AiConfig } from "./config";
-import { checkQuota, clientKeyFor, countToday, type AiTask } from "./ledger";
-import { voiceGuestLimit } from "./speech";
+import { checkQuota, clientKeyFor, countToday, guestIdFrom, guestKeyFor, type AiTask } from "./ledger";
+import { voiceGuestIpLimit, voiceGuestLimit } from "./speech";
 import type { VoiceAllowance } from "./types";
 
 export type GateResult =
@@ -24,6 +25,10 @@ export type GateResult =
 /** What a guest sees once their spoken questions for the day are used. */
 export const GUEST_VOICE_USED =
   "You've used today's free spoken questions. Sign in to keep talking (it's free), or type instead.";
+const GUEST_NETWORK_USED =
+  "Voice is very busy on your network today. Sign in to keep talking (it's free), or type instead.";
+const signInPlease = (error: string) =>
+  NextResponse.json({ success: false, error, signIn: true }, { status: 401 });
 
 async function currentUserId(): Promise<string | null> {
   try {
@@ -53,8 +58,11 @@ export async function assistantGate(request: Request, task: AiTask): Promise<Gat
   }
 
   const userId = await currentUserId();
-  const clientKey = clientKeyFor(request, userId);
   const guestVoice = !userId && (task === "voice" || task === "speak");
+  const ipKey = clientKeyFor(request, userId);
+  // A guest's voice calls are counted per browser when it has the cookie.
+  const guestId = guestVoice ? guestIdFrom(request) : null;
+  const clientKey = guestId ? guestKeyFor(guestId) : ipKey;
 
   if (!(await rateLimit(`assistant:${task}:${clientKey}`, 8, 60))) {
     return {
@@ -66,6 +74,11 @@ export async function assistantGate(request: Request, task: AiTask): Promise<Gat
     };
   }
 
+  // However often a guest clears the cookie: a ceiling for one internet address.
+  if (guestVoice && task === "voice" && !(await rateLimit(`voice-guest-ip:${ipKey}`, voiceGuestIpLimit(), 86_400))) {
+    return { ok: false, response: signInPlease(GUEST_NETWORK_USED) };
+  }
+
   const quota = await checkQuota(
     clientKey,
     task,
@@ -73,10 +86,7 @@ export async function assistantGate(request: Request, task: AiTask): Promise<Gat
     guestVoice
   );
   if (!quota.ok && guestVoice && quota.scope === "person") {
-    return {
-      ok: false,
-      response: NextResponse.json({ success: false, error: GUEST_VOICE_USED, signIn: true }, { status: 401 }),
-    };
+    return { ok: false, response: signInPlease(GUEST_VOICE_USED) };
   }
   if (!quota.ok) {
     return {
@@ -102,10 +112,10 @@ export async function assistantGate(request: Request, task: AiTask): Promise<Gat
  * assistant's usual daily limit applies). Read by the voice panel before the
  * microphone opens, so a guest isn't asked to speak only to be turned away.
  */
-export async function voiceAllowance(request: Request): Promise<VoiceAllowance> {
+export async function voiceAllowance(request: Request, guestId: string): Promise<VoiceAllowance> {
   const limit = voiceGuestLimit();
   if (await currentUserId()) return { signedIn: true, left: null, limit };
-  const used = await countToday(clientKeyFor(request, null), "voice", true);
+  const used = await countToday(guestKeyFor(guestId), "voice", true);
   return { signedIn: false, left: Math.max(0, limit - used), limit };
 }
 

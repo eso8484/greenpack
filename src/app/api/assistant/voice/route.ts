@@ -1,6 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { assistantGate, voiceAllowance } from "@/lib/ai/gate";
-import { countToday, recordAiRequest } from "@/lib/ai/ledger";
+import { countToday, GUEST_VOICE_COOKIE, guestIdFrom, newGuestId, recordAiRequest } from "@/lib/ai/ledger";
 import {
   cleanSpeech,
   forgetFiles,
@@ -52,7 +52,21 @@ const fail = (status: number, error: string) => NextResponse.json({ success: fal
  */
 export async function GET(request: Request) {
   if (!(await voiceAvailable())) return fail(404, "Voice isn't available right now.");
-  return NextResponse.json({ success: true, data: await voiceAllowance(request) });
+  // A guest's browser gets its own id, so their free questions are theirs (see GUEST_VOICE_COOKIE).
+  const known = guestIdFrom(request);
+  const guestId = known ?? newGuestId();
+  const data = await voiceAllowance(request, guestId);
+  const res = NextResponse.json({ success: true, data });
+  if (!known && !data.signedIn) {
+    res.cookies.set(GUEST_VOICE_COOKIE, guestId, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/api/assistant",
+      maxAge: 365 * 24 * 60 * 60,
+    });
+  }
+  return res;
 }
 
 export async function POST(request: Request) {

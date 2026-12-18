@@ -16,7 +16,12 @@
  *   VOICE_GUEST_LIMIT   spoken questions a day for a shopper who isn't signed
  *                       in (default 3; 0 = voice for signed-in shoppers only).
  *                       After that the panel asks them to sign in. Signed-in
- *                       shoppers get the assistant's AI_DAILY_LIMIT.
+ *                       shoppers get the assistant's AI_DAILY_LIMIT. Counted per
+ *                       browser (a cookie), not per IP: see GUEST_VOICE_COOKIE.
+ *   VOICE_GUEST_IP_LIMIT spoken questions a day from guests on one internet
+ *                       address together (default 30): the ceiling for a guest
+ *                       who keeps clearing the cookie. Mobile networks share
+ *                       addresses, so it is well above VOICE_GUEST_LIMIT.
  *
  * Voice feeds the assistant, so it also needs the assistant to be on (the
  * owner's switch and a model): see `voiceAvailable()`.
@@ -64,6 +69,12 @@ export function voiceGuestLimit(): number {
   const raw = process.env.VOICE_GUEST_LIMIT;
   const limit = raw === undefined || raw.trim() === "" ? NaN : Number(raw);
   return Number.isInteger(limit) && limit >= 0 ? Math.min(limit, 50) : 3;
+}
+
+/** Spoken questions a day from all guests on one internet address (see VOICE_GUEST_IP_LIMIT). */
+export function voiceGuestIpLimit(): number {
+  const limit = Number(process.env.VOICE_GUEST_IP_LIMIT);
+  return Number.isInteger(limit) && limit > 0 ? Math.min(limit, 10_000) : 30;
 }
 
 /** Is voice on for shoppers right now? (A key, and the assistant itself on.) */
