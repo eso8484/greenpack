@@ -7,13 +7,14 @@ single NVIDIA GPU and uses open models:
 - it reads the assistant's reply back in the shopper's language.
 
 It answers the same calls the store already makes to Spitch
-(`src/lib/ai/speech.ts`), in the same shapes. To switch the store over, change two
+(`src/lib/ai/speech.ts`), in the same shapes. To switch the store over, change three
 environment variables in Vercel; nothing in the store's code changes.
 
-**Status (2026-12-17): running on a GPU, not yet switched on for shoppers.**
-It runs on an NVIDIA RTX A6000 rented through NVIDIA Brev. Its self-test passes
-in all four languages, called through the same public address the store will use.
-What has been tested:
+**Status (2026-12-18): live for shoppers.** It runs on an NVIDIA RTX A6000
+rented through NVIDIA Brev, and the store has used it since 2026-12-18 (a
+spoken Hausa question, the assistant's answer, and that answer read back in
+Hausa all worked on the live site). Its quality still needs native speakers;
+see "Quality" in the store's CLAUDE.md. What has been tested:
 - the HTTP contract: 51 tests in `tests/` (2 of them need ffmpeg);
 - the store's own voice routes, against stand-in engines;
 - the real models, with the self-test on the A6000.
@@ -64,9 +65,13 @@ safetensors, so the server itself never loads a pickle.
   Brev's GPU instances come with all of these.
 - About 60 GB of disk: the models take about 25 GB, the image about 10 GB.
 - A way for Vercel to reach the machine over HTTPS:
-  - **on Brev, a secure link** (what the store uses; see [On NVIDIA Brev](#on-nvidia-brev)).
-    It is a fixed `https://<name>-<instance>.gobrev.dev` address, and it needs
-    no open ports and no certificate of your own;
+  - **a reverse SSH tunnel to a small server that already serves HTTPS**
+    (what the store uses; see [On NVIDIA Brev](#on-nvidia-brev)). The GPU
+    machine needs no open ports: it dials out and keeps the tunnel open;
+  - **not a Brev secure link.** It works from a home connection, but it sits
+    behind Cloudflare, which answers requests from cloud servers such as
+    Vercel's with a browser check ("Just a moment...", 403). The store's calls
+    never arrive. It is still handy for testing from your own computer;
   - **or** a public IP with ports 80 and 443 open, served by Caddy with a
     free certificate. `<your-ip-with-dashes>.sslip.io` gives you a name for the
     IP without setting up any DNS. Some clouds block these ports outside the
@@ -116,14 +121,28 @@ python3 -m voicebox.selftest --url https://203-0-113-7.sslip.io
    not over 127.0.0.1.
 3. Install the boot service described at the top of `brev-start.sh`. At every
    boot it waits for the mesh, writes its address into `.env`, and starts the server.
-4. On the instance's page in Brev, open Access, then HTTP Ports, then "+ HTTP port".
-   Enter port 8000 and a hostname, and tick "Disable authentication". Without
-   that, every caller must log in to Brev in a browser, which Vercel can't do.
-   The server's own key still guards every call except `/health`.
+4. Give the store a way in: a reverse SSH tunnel to a server that already has
+   Caddy and a certificate (ours is the one that serves the shopping
+   assistant's model). `brev-tunnel.sh` explains the three parts: a key on this
+   machine (`~/.ssh/voice_tunnel`), a tunnel-only account on the proxy whose
+   key may open one port and nothing else, and a Caddy site such as
+   `voice.<proxy-ip-with-dashes>.sslip.io` that forwards to that port. Set
+   `VOICE_TUNNEL` in `.env` and install the service described at the top of
+   the script. The server's own key still guards every call except `/health`.
+5. Lock the NVIDIA driver and install the watchdog. On 2026-12-17 a package
+   update replaced the driver on the running machine and the server could not
+   start again until the driver was reloaded (no reboot was needed). Hold the
+   driver packages with
+   `sudo apt-mark hold $(dpkg-query -W -f='${Package}\n' | grep -E '^(libnvidia-.*-595|nvidia-.*-595|linux-modules-nvidia-595)')`
+   (change 595 to the installed branch), and install the timer described at
+   the top of `brev-watchdog.sh`. Every five minutes it checks the container
+   and, if it has stopped, reloads the driver when needed, refreshes Docker's
+   list of GPU files and recreates the container.
 
-The link goes through Cloudflare. Cloudflare refuses Python's default
-`Python-urllib` agent with error 1010. The store's Node `fetch` and `curl` pass,
-and the self-test sends its own agent name.
+A Brev secure link (Access, then HTTP Ports, port 8000, "Disable
+authentication") is useful for testing from your own computer, but not for the
+store (see above). Cloudflare also refuses Python's default `Python-urllib`
+agent with error 1010, so the self-test sends its own agent name.
 
 **How long a call takes.** The store gives each call `SPITCH_TIMEOUT_MS`, which
 is 25 seconds unless set. Measured on the A6000, behind its 2016 Xeon CPU:
@@ -144,6 +163,12 @@ graph and replays it, at 12 ms a token. It gives exactly the same tokens as
 transformers' `generate`. Sentences are spoken one at a time: batching them cut
 Yorùbá sentences short.
 
+**Two shoppers at once.** Each model has its own queue, so one shopper's
+transcription doesn't wait for another's spoken reply. But the models share
+one GPU and an old CPU: on the live site, a translation that takes 2 seconds
+alone took 23 while someone else's long reply was being spoken. Both still
+finished inside the 50 seconds.
+
 ## Switching the store to it
 
 1. In Vercel (Settings → Environment Variables, Production), set:
@@ -154,8 +179,10 @@ Yorùbá sentences short.
 3. The privacy page follows by itself. It names Spitch only while
    `SPITCH_BASE_URL` is Spitch's (`speechService()` in the store). Otherwise it
    says recordings go to our own server, rented in the United States from
-   Massed Compute through NVIDIA Brev. If the server moves to another provider
-   or country, change that sentence in `src/app/privacy/page.tsx`.
+   Massed Compute through NVIDIA Brev, passing through another of our servers
+   (at Amazon Web Services) that only forwards them. If either server moves to
+   another provider or country, change that sentence in
+   `src/app/privacy/page.tsx`.
 
 To switch back, restore Spitch's values, or remove `SPITCH_API_KEY` to hide
 voice altogether, and redeploy.
@@ -209,6 +236,8 @@ git pull && docker compose build && docker compose up -d     # update
 | `MAX_AUDIO_SECONDS` | `32` | The longest recording accepted (Omnilingual stops at 40) |
 | `VOICE_DOMAIN` | | The host name Caddy serves |
 | `VOICE_BIND` | `127.0.0.1` | The address the server listens on. On Brev, the mesh address (`brev-start.sh` keeps it current) |
+| `VOICE_TUNNEL` | — | `<user>@<proxy host>` for `brev-tunnel.sh`: the proxy's tunnel-only account |
+| `VOICE_TUNNEL_PORT` | `18000` | The port the tunnel opens on the proxy's 127.0.0.1, where its Caddy forwards |
 
 The voices are:
 - English: azeez, chinenye, emma, idera, joke, jude, onye, osagie, regina, remi, saheed, tayo, umar, zainab;

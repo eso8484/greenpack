@@ -553,9 +553,9 @@ broken. An empty ask opens the guided questions. The dialog's code still loads o
 
 ### Voice ordering (Spitch, migration 030)
 Built on 2026-12-15, the first idea from the AI proposal: a shopper **says** what they need, in
-English or Pidgin, Hausa, Yorùbá or Igbo, and hears the answer back in the same language. **Not live
-yet**: the code and migration 030 are in production, but no `SPITCH_API_KEY` is set, so nothing
-shows. The self-hosted server (below) is running and waits only for the Vercel variables. Voice is **available only
+English or Pidgin, Hausa, Yorùbá or Igbo, and hears the answer back in the same language. **Live
+since 2026-12-18**, answered by our self-hosted server (below), not by Spitch: the three `SPITCH_*`
+variables in Vercel point at it. Voice is **available only
 when the assistant is AND `SPITCH_API_KEY` is set** (`speechConfig()` / `voiceAvailable()` in
 `src/lib/ai/speech.ts`); without the key no "Say it" renders and `/api/assistant/voice` and `/speak`
 answer 404.
@@ -615,10 +615,12 @@ store is Vercel variables with no code change:
 Switching back is the same. **The privacy page follows by itself**: it names Spitch only while
 `SPITCH_BASE_URL` is Spitch's (`speechService()` in `src/lib/ai/speech-service.ts`), and otherwise
 says recordings go to our own server rented in the United States from Massed Compute through NVIDIA
-Brev. **If the machine moves to another provider or country, change that sentence.**
+Brev, passing through another of ours at Amazon Web Services (the VPS above) that only forwards them.
+**If either machine moves to another provider or country, change that sentence.**
 
-**Running since 2026-12-17 on NVIDIA Brev, not yet switched on for shoppers** (the store still has
-no `SPITCH_API_KEY`). The machine is an RTX A6000 48 GB from Massed Compute (Kansas City), $0.61 an
+**Running since 2026-12-17 on NVIDIA Brev, and the store's voice since 2026-12-18.** A live check
+that day worked end to end on www: a spoken Hausa question (heard and translated in 10 s), the
+assistant's pick (12 s), and the reply read back in Hausa (15 s of speaking). The machine is an RTX A6000 48 GB from Massed Compute (Kansas City), $0.61 an
 hour, paid from the owner's Brev credit, which expires on 2027-03-31. Always on, it lasts until about
 late February 2027; an A4000 from Hyperstack ($0.18 an hour) would reach March, but it failed to
 provision twice. An L4 ran the first tests and was deleted. Massed Compute and Hyperstack instances
@@ -635,13 +637,31 @@ can't be stopped, only deleted, and deleting loses the disk with the models.
 - **Open licence question.** YarnGPT2's speaker prompts come from the author's GitHub repo, which has
   no licence file. They are fetched on the GPU box, never committed. Settle this before shoppers hear
   it.
-- **Reaching it.** A Brev secure link (`https://<name>-<instance>.gobrev.dev`, through Cloudflare),
-  with "Disable authentication" ticked: the server's own key still guards every call but `/health`.
-  The link reaches the machine over Brev's mesh (`wt0`), so the server listens there: `VOICE_BIND` in
-  `.env`, kept current at boot by `brev-start.sh` (a systemd service on the box). Caddy and sslip.io
-  didn't work on Massed Compute: its own firewall blocks 80/443, so Let's Encrypt never reached Caddy.
-  Cloudflare answers error 1010 to Python's default `Python-urllib` agent. Node's `fetch` (the store)
-  passes, and the self-test sends its own agent name.
+- **Reaching it: a reverse SSH tunnel through the OmniRoute VPS** (the server behind the shopping
+  assistant's model, which already has Caddy and a Let's Encrypt certificate). The GPU machine dials
+  out (`brev-tunnel.sh`, a systemd service with `Restart=always`) and opens port 18000 on the VPS's
+  127.0.0.1; a second Caddy site there, `voice.<the VPS's sslip name>`, forwards to it, and that
+  address is `SPITCH_BASE_URL`. The tunnel's account on the VPS (`voicetunnel`) has no password and
+  no shell, and its one key may open only that port (`restrict,port-forwarding,permitlisten=…`).
+  The OmniRoute site is untouched, and Caddy keeps no access log. The owner ran the VPS half
+  themselves: the permission check refused to let Claude add a login there.
+- **Why not the Brev secure link.** It sits behind Cloudflare, which answers requests from cloud
+  servers (Vercel's) with a browser check, "Just a moment…" 403, so on 2026-12-18 the store's calls
+  never arrived and shoppers saw "Voice is resting". From a home connection it passes, which is why
+  every earlier test looked fine. **Test the store's path from the store** (or read Vercel's logs:
+  the store logs `[speech] … → <status>`), not from this computer. The link still exists and is
+  handy for testing; the server also listens on Brev's mesh (`VOICE_BIND`, kept current at boot by
+  `brev-start.sh`) for it. Caddy and sslip.io on the GPU machine itself didn't work: Massed
+  Compute's firewall blocks 80/443. Cloudflare also answers error 1010 to Python's default
+  `Python-urllib` agent, so the self-test sends its own agent name.
+- **The driver was updated under it (2026-12-17, 23:49 UTC).** A package update replaced the NVIDIA
+  driver on the running machine (595.91 → 595.112). The loaded driver no longer matched its files,
+  Docker's GPU file list (`/var/run/cdi/nvidia.yaml`) still named the old ones, and the server
+  could not start again. Fixed without a reboot (reload the modules, regenerate the CDI list,
+  recreate the container). Since then the driver packages are on `apt-mark hold` (the provider
+  already held the kernel's), and `brev-watchdog.sh` runs every five minutes from a systemd timer:
+  if the container isn't healthy it does those three steps itself (tested: stopped on purpose,
+  back in 80 s).
 - **Getting it running** needed four fixes, all in the repo:
   - Python 3.11, because omnilingual-asr allows at most 3.12;
   - `pyarrow==22.0.0`, because pyarrow 24+ needs NumPy 2, which fairseq2 0.6 can't use;
@@ -656,6 +676,10 @@ can't be stopped, only deleted, and deleting loses the disk with the models.
   - listening: 2–4 s;
   - translating: 1–3 s, or 7 s for 500 characters;
   - speaking: about 0.06 s a character, so 8–12 s for 150–200 characters, and 31–33 s for 500.
+
+  Two shoppers at once slow each other down: each model has its own queue, but they share one GPU
+  and an old CPU. On the live site a 2 s translation took 23 s while someone else's long reply was
+  being spoken; both still finished inside the 50 s.
 
   The longest spoken reply is ~580 characters (reply ≤ 420 plus follow-up ≤ 160), more once
   translated. Hence `SPITCH_TIMEOUT_MS` (`speechConfig()`: 25 s unless set, at most 55 s, because the
@@ -1733,7 +1757,7 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `supabase/migrations/028_itemized_boxes.sql` | Links every live line to a priced item (milk/malt in 100 g, gift lines with quantities). Data only; apply with the repricing |
 | `supabase/migrations/029_item_photos.sql` | `catalogue_items.image_url` (https only). Additive and re-runnable; safe before or after the code |
 | `supabase/migrations/030_voice.sql` | `ai_requests.task` allows `voice` and `speak`. Applied in prod (2026-12-15); on a fresh database, apply before voice goes live |
-| `voice-server/` | Self-hosted, Spitch-compatible voice server for one GPU (Omnilingual ASR, MADLAD-400, YarnGPT2). Running on a Brev A6000 since 2026-12-17, not yet switched on; switching is `SPITCH_BASE_URL` + `SPITCH_API_KEY` + `SPITCH_TIMEOUT_MS`. Its README is the operator's guide |
+| `voice-server/` | Self-hosted, Spitch-compatible voice server for one GPU (Omnilingual ASR, MADLAD-400, YarnGPT2). Running on a Brev A6000 since 2026-12-17; the store's voice since 2026-12-18 (`SPITCH_BASE_URL` + `SPITCH_API_KEY` + `SPITCH_TIMEOUT_MS`), reached through a reverse SSH tunnel to the OmniRoute VPS (`brev-tunnel.sh`), kept up by `brev-watchdog.sh`. Its README is the operator's guide |
 | `src/lib/shop-columns.ts` | `SHOP_PUBLIC_COLUMNS`, the shop columns the public may read. Must match migration 031's grant |
 | `src/lib/staff-auth.ts` | `requireCourierOrAdmin()`, the staff check for the legacy market-run API |
 | `src/lib/age.ts` | The terms' age rule, shared by the sign-up forms and `/api/verify/signup` |
