@@ -556,9 +556,17 @@ broken. An empty ask opens the guided questions. The dialog's code still loads o
 
 ### Voice ordering (Spitch, migration 030)
 Built on 2026-12-15, the first idea from the AI proposal: a shopper **says** what they need, in
-English or Pidgin, Hausa, Yorùbá or Igbo, and hears the answer back in the same language. **Live
-since 2026-12-18**, answered by our self-hosted server (below), not by Spitch: the three `SPITCH_*`
-variables in Vercel point at it. Voice is **available only
+English or Pidgin, Hausa, Yorùbá or Igbo, and hears the answer back in the same language. It was
+live from 2026-12-18, answered by our self-hosted server (below), not by Spitch.
+
+**Switched off on 2026-12-19**, because the owner is stopping the GPU. `SPITCH_API_KEY` was removed
+from Vercel production. `SPITCH_BASE_URL` and `SPITCH_TIMEOUT_MS` were kept, so the privacy page
+still names the right service if voice comes back. The typed assistant is unaffected. To turn voice
+back on, start a voice server (or choose Spitch) and put a key back:
+`tr -d '\n' < ~/.config/greenpack/voice-api-key | vercel env add SPITCH_API_KEY production`, then
+redeploy. A new machine makes a new key (`setup.sh`), so use that file's new value.
+
+Voice is **available only
 when the assistant is AND `SPITCH_API_KEY` is set** (`speechConfig()` / `voiceAvailable()` in
 `src/lib/ai/speech.ts`); without the key no "Say it" renders and `/api/assistant/voice` and `/speak`
 answer 404.
@@ -654,7 +662,8 @@ says recordings go to our own server rented in the United States from Massed Com
 Brev, passing through another of ours at Amazon Web Services (the VPS above) that only forwards them.
 **If either machine moves to another provider or country, change that sentence.**
 
-**Running since 2026-12-17 on NVIDIA Brev, and the store's voice since 2026-12-18.** A live check
+**Ran on NVIDIA Brev from 2026-12-17, and was the store's voice from 2026-12-18 to 2026-12-19**
+(voice is switched off; see above). A live check
 that day worked end to end on www: a spoken Hausa question (heard and translated in 10 s), the
 assistant's pick (12 s), and the reply read back in Hausa (15 s of speaking). The machine is an RTX A6000 48 GB from Massed Compute (Kansas City), $0.61 an
 hour, paid from the owner's Brev credit, which expires on 2027-03-31. Always on, it lasts until about
@@ -1826,7 +1835,7 @@ ADMIN_GATE_SECRET=                 # The admin console's door key — server-onl
 | `supabase/migrations/028_itemized_boxes.sql` | Links every live line to a priced item (milk/malt in 100 g, gift lines with quantities). Data only; apply with the repricing |
 | `supabase/migrations/029_item_photos.sql` | `catalogue_items.image_url` (https only). Additive and re-runnable; safe before or after the code |
 | `supabase/migrations/030_voice.sql` | `ai_requests.task` allows `voice` and `speak`. Applied in prod (2026-12-15); on a fresh database, apply before voice goes live |
-| `voice-server/` | Self-hosted, Spitch-compatible voice server for one GPU (Omnilingual ASR 7B for ha/yo/ig and NaijaVox for English since 2026-12-18, MADLAD-400 with a food glossary, YarnGPT2). Running on a Brev A6000 since 2026-12-17; the store's voice since 2026-12-18 (`SPITCH_BASE_URL` + `SPITCH_API_KEY` + `SPITCH_TIMEOUT_MS`), reached through a reverse SSH tunnel to the OmniRoute VPS (`brev-tunnel.sh`), kept up by `brev-watchdog.sh`. Its README is the operator's guide |
+| `voice-server/` | Self-hosted, Spitch-compatible voice server for one GPU (Omnilingual ASR 7B for ha/yo/ig and NaijaVox for English since 2026-12-18, MADLAD-400 with a food glossary, YarnGPT2). Ran on a Brev A6000 from 2026-12-17; the store's voice from 2026-12-18 until voice was switched off on 2026-12-19 (`SPITCH_BASE_URL` + `SPITCH_API_KEY` + `SPITCH_TIMEOUT_MS`), reached through a reverse SSH tunnel to the OmniRoute VPS (`brev-tunnel.sh`), kept up by `brev-watchdog.sh`. Its README is the operator's guide |
 | `src/lib/shop-columns.ts` | `SHOP_PUBLIC_COLUMNS`, the shop columns the public may read. Must match migration 031's grant |
 | `src/lib/staff-auth.ts` | `requireCourierOrAdmin()`, the staff check for the legacy market-run API |
 | `src/lib/age.ts` | The terms' age rule, shared by the sign-up forms and `/api/verify/signup` |
